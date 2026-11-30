@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { fetchTickets } from '../api/tickets'
+import { createTicket, fetchTickets } from '../api/tickets'
 import { useCurrentUser } from './useAuth'
 
 /**
@@ -20,5 +20,21 @@ export const useTicketList = () => {
     queryFn: fetchTickets,
     // ログイン中のユーザーが分かるまでは取得しない
     enabled: userId !== undefined,
+  })
+}
+
+/**
+ * チケットを作る。成功したら、一覧を取り直す（作ったチケットを表示する）。
+ * 失敗しても、自動ではやり直さない（二重に登録しないため）。
+ */
+export const useCreateTicket = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: createTicket,
+    // 取り直しの完了は待たない（一覧の API が遅い・失敗するときに、登録できたことをすぐ知らせるため）
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['tickets', 'list'] })
+    },
   })
 }

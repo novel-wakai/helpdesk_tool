@@ -22,6 +22,7 @@ vi.mock('../../api/auth', () => ({
 }))
 vi.mock('../../api/tickets', () => ({
   fetchTickets: vi.fn(),
+  createTicket: vi.fn(),
 }))
 
 const user: User = {

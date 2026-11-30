@@ -1,12 +1,15 @@
 from sqlalchemy import ColumnElement, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
+from app.domain.ticket_status import TicketStatus
 from app.domain.user_role import UserRole
 from app.models.ticket import Ticket
 from app.models.user import User
 
 # 非公開を含めて、すべてのチケットを見られるロール
 ROLES_THAT_SEE_ALL_TICKETS = frozenset({UserRole.SUPPORT, UserRole.ADMIN})
+# チケットを作れるロール（社員だけ。ロールが増えても、ここに足さない限り作れない）
+ROLES_THAT_CAN_CREATE_TICKETS = frozenset({UserRole.EMPLOYEE})
 
 
 def visible_ticket_condition(user: User) -> ColumnElement[bool]:
@@ -36,3 +39,29 @@ def list_visible_tickets(db: Session, user: User) -> list[Ticket]:
         .order_by(Ticket.created_at.desc(), Ticket.id.desc())
     )
     return list(db.scalars(statement))
+
+
+def can_create_ticket(user: User) -> bool:
+    return user.role in ROLES_THAT_CAN_CREATE_TICKETS
+
+
+def create_ticket(db: Session, user: User, *, title: str, detail: str, is_public: bool) -> Ticket:
+    """チケットを作る。ステータスは必ず「新規質問」、質問者はログイン中のユーザー、担当者はなし。"""
+    ticket = Ticket(
+        title=title,
+        detail=detail,
+        is_public=is_public,
+        status=TicketStatus.NEW,
+        requester_id=user.id,
+        assignee_id=None,
+    )
+    db.add(ticket)
+    db.commit()
+    # 応答に使う質問者・担当者を、まとめて読み込み直す
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket.id)
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()

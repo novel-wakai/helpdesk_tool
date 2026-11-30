@@ -24,6 +24,7 @@ vi.mock('../../api/auth', () => ({
 // ログイン後に表示するチケット一覧の API も、BE を呼ばない（beforeEach で空の一覧を返すようにする）
 vi.mock('../../api/tickets', () => ({
   fetchTickets: vi.fn(),
+  createTicket: vi.fn(),
 }))
 
 const user: User = {

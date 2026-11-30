@@ -28,3 +28,16 @@ export const fetchTickets = async (): Promise<TicketListItem[]> => {
   const { data } = await apiClient.get<TicketListResponse>('/tickets')
   return data.items
 }
+
+/** チケットを作るときに送る項目（ステータス・質問者・担当者は BE が決める） */
+export type TicketCreateRequest = {
+  title: string
+  detail: string
+  is_public: boolean
+}
+
+/** チケットを作る（社員だけ）。作ったチケットを、一覧の 1 行と同じ形で返す */
+export const createTicket = async (body: TicketCreateRequest): Promise<TicketListItem> => {
+  const { data } = await apiClient.post<TicketListItem>('/tickets', body)
+  return data
+}
