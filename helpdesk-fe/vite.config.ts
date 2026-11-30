@@ -12,5 +12,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // テストは UTC で動かす（開発者の PC が日本時間でも、画面が日本時間に固定して表示していることを確かめられるように）
+    env: { TZ: 'UTC' },
   },
 })

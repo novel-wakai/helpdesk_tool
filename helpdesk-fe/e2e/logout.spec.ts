@@ -19,7 +19,7 @@ test('ヘッダーのボタンでログアウトすると、ログイン画面�
   // 戻るボタンでチケット一覧に戻れる履歴を作る（同じ URL を開くと、ブラウザが履歴を置き換えるため、
   // クエリを付けて別の URL にする）
   await page.goto('/tickets?e2e=history')
-  await expect(page.getByRole('heading', { name: 'Ticket 一覧' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'チケット一覧' })).toBeVisible()
 
   // すべてのページのヘッダーに、ログアウトのボタンがある（受け入れ要件 1）
   const header = page.getByRole('banner')

@@ -59,13 +59,13 @@ test('ログインするとチケット一覧が表示され、再読み込み�
   await fillLogin(page, EMAIL, PASSWORD)
 
   await expect(page).toHaveURL('/tickets')
-  await expect(page.getByRole('heading', { name: 'Ticket 一覧' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'チケット一覧' })).toBeVisible()
   await screenshot(page, '03-tickets')
 
   // 再読み込みしても、ログインしたまま
   await page.reload()
   await expect(page).toHaveURL('/tickets')
-  await expect(page.getByRole('heading', { name: 'Ticket 一覧' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'チケット一覧' })).toBeVisible()
 
   // ログイン画面やトップを開いても、チケット一覧に戻る
   await page.goto('/login')

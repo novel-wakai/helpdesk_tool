@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fetchCurrentUser, login, logout, type User } from '../../api/auth'
 import { currentUserQueryKey } from '../../api/queryClient'
+import { fetchTickets, type TicketListItem } from '../../api/tickets'
 import { AppLayout } from '../../components/AppLayout'
+import { ticketListQueryKey } from '../../hooks/useTickets'
 import { RequireAuth } from '../../routes/RequireAuth'
 import { routes } from '../../routes/routes'
 import { httpError, networkError } from '../../test/axiosError'
@@ -19,6 +21,10 @@ vi.mock('../../api/auth', () => ({
   logout: vi.fn(),
   fetchCurrentUser: vi.fn(),
 }))
+// ログイン後に表示するチケット一覧の API も、BE を呼ばない（beforeEach で空の一覧を返すようにする）
+vi.mock('../../api/tickets', () => ({
+  fetchTickets: vi.fn(),
+}))
 
 const user: User = {
   id: 1,
@@ -28,7 +34,7 @@ const user: User = {
 }
 
 const loginHeading = () => screen.findByRole('heading', { name: 'ログイン' })
-const ticketHeading = () => screen.findByRole('heading', { name: 'Ticket 一覧' })
+const ticketHeading = () => screen.findByRole('heading', { name: 'チケット一覧' })
 const logoutButton = () => screen.getByRole('button', { name: /ログアウト/ })
 
 /** 表示中のトーストのうち、text を含むもの */
@@ -36,6 +42,8 @@ const findToast = (text: string) =>
   screen.findByText(text, { selector: '[data-scope="toast"][data-part="title"]' })
 
 beforeEach(() => {
+  vi.mocked(fetchTickets).mockReset()
+  vi.mocked(fetchTickets).mockResolvedValue([])
   vi.mocked(fetchCurrentUser).mockReset()
   vi.mocked(login).mockReset()
   vi.mocked(logout).mockReset()
@@ -131,14 +139,25 @@ describe('ログアウトに成功したとき', () => {
   })
 
   it('取得したデータとログイン中のユーザーを消す。トーストの目印も 1 回で消す（再読み込みで出し直さない）', async () => {
+    const ticket: TicketListItem = {
+      id: 1,
+      title: 'ログアウトしたユーザーのチケット',
+      is_public: false,
+      status: 'new',
+      created_at: '2026-03-02T00:00:00.000000Z',
+      requester_name: 'Test.Employee',
+      assignee_name: null,
+    }
+    vi.mocked(fetchTickets).mockResolvedValue([ticket])
     const { queryClient } = renderRoutes('/tickets')
-    await ticketHeading()
-    queryClient.setQueryData(['tickets'], ['ログアウトしたユーザーのチケット'])
+    // チケット一覧の画面で、一覧を取得した状態にする
+    await screen.findByRole('link', { name: ticket.title })
+    expect(queryClient.getQueryData(ticketListQueryKey(user.id))).toEqual([ticket])
 
     fireEvent.click(logoutButton())
     await findToast(LOGOUT_SUCCESS_MESSAGE)
 
-    expect(queryClient.getQueryData(['tickets'])).toBeUndefined()
+    expect(queryClient.getQueryData(ticketListQueryKey(user.id))).toBeUndefined()
     expect(queryClient.getQueryData(currentUserQueryKey)).toBeNull()
     expect(consumeLoggedOutNotice()).toBe(false)
   })
@@ -154,7 +173,7 @@ describe('ログアウトに成功したとき', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
     expect(await loginHeading()).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Ticket 一覧' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'チケット一覧' })).not.toBeInTheDocument()
   })
 
   it('ログアウトの前に始まったログイン状態の確認が、あとから「ログイン中」と返っても、ログアウトしたままになる', async () => {

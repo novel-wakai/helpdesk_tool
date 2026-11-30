@@ -36,9 +36,12 @@ export const clearUserData = (queryClient: QueryClient) => {
  * どの API でも 401（ログインが切れた）が返ったら、取得したデータを消し、ログイン中のユーザーを
  * 「なし」にする。ログインが必要な画面はそれを見て、ログイン画面に移る（JWT の有効期限切れなど）。
  */
-export const createQueryClient = () => {
+export const createQueryClient = ({ retryDelay }: { retryDelay?: number } = {}) => {
+  const currentUserHash = hashKey(currentUserQueryKey)
   const queryClient: QueryClient = new QueryClient({
-    defaultOptions: { queries: { retry: shouldRetry } },
+    // retryDelay：やり直すまでの待ち時間（ミリ秒）。省略すると TanStack Query の既定
+    // （1 秒・2 秒・4 秒…と延びる）。テストでは 0 にして、本物の時間を待たない
+    defaultOptions: { queries: { retry: shouldRetry, retryDelay } },
     queryCache: new QueryCache({ onError: (error) => clearUserOnUnauthorized(error) }),
     mutationCache: new MutationCache({ onError: (error) => clearUserOnUnauthorized(error) }),
   })
@@ -49,6 +52,25 @@ export const createQueryClient = () => {
       queryClient.setQueryData(currentUserQueryKey, null)
     }
   }
+
+  // ログイン中のユーザーが替わったら（別のタブでログインし直したなど）、前のユーザーのデータを消す。
+  // Cookie はタブの間で共有されるため、前のユーザーのつもりで取得中だった応答が、新しいユーザーの
+  // データになっていることがある。取得中のものも消し、遅れて届いた応答をどこにも残さない
+  let lastUserId: number | null | undefined
+  queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.query.queryHash !== currentUserHash) {
+      return
+    }
+    const user = event.query.state.data as { id: number } | null | undefined
+    if (user === undefined) {
+      return
+    }
+    const userId = user?.id ?? null
+    if (lastUserId !== undefined && userId !== lastUserId) {
+      clearUserData(queryClient)
+    }
+    lastUserId = userId
+  })
 
   return queryClient
 }
