@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fetchCurrentUser, type User } from '../../api/auth'
 import { currentUserQueryKey } from '../../api/queryClient'
-import { fetchTickets, type TicketListItem } from '../../api/tickets'
+import { fetchTicket, fetchTickets, type TicketListItem } from '../../api/tickets'
 import { ticketListQueryKey } from '../../hooks/useTickets'
 import { httpError, networkError } from '../../test/axiosError'
 import { renderRoutes } from '../../test/render'
@@ -12,7 +12,6 @@ import {
   TICKET_LIST_ERROR_MESSAGE,
   TICKET_LIST_LOADING_MESSAGE,
 } from './presentational/TicketListPage'
-import { TICKET_NOT_FOUND_MESSAGE } from './presentational/TicketDetailPage'
 
 // BE の API は呼ばず、応答を差し替える
 vi.mock('../../api/auth', () => ({
@@ -23,6 +22,7 @@ vi.mock('../../api/auth', () => ({
 vi.mock('../../api/tickets', () => ({
   fetchTickets: vi.fn(),
   createTicket: vi.fn(),
+  fetchTicket: vi.fn(),
 }))
 
 const user: User = {
@@ -85,6 +85,9 @@ beforeEach(() => {
   vi.mocked(fetchCurrentUser).mockReset()
   vi.mocked(fetchCurrentUser).mockResolvedValue(user)
   vi.mocked(fetchTickets).mockReset()
+  // 詳細画面に移ったあとの取得は、このファイルでは確かめない（ticketDetail.test.tsx で確かめる）
+  vi.mocked(fetchTicket).mockReset()
+  vi.mocked(fetchTicket).mockReturnValue(new Promise(() => {}))
 })
 
 describe('チケット一覧の表', () => {
@@ -374,47 +377,6 @@ describe('読み込み中・0 件・エラー', () => {
   it('ログインが切れていた（401）ときは、ログイン画面に移る', async () => {
     vi.mocked(fetchTickets).mockRejectedValue(httpError(401))
     const { router } = renderRoutes('/tickets')
-
-    expect(await loginHeading()).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe('/login')
-  })
-})
-
-describe('チケット詳細の画面（今は枠だけ）', () => {
-  it('見出しと、一覧に戻るリンクを表示する。チケットの API は呼ばない', async () => {
-    renderRoutes('/tickets/7')
-
-    expect(await detailHeading()).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'チケット一覧' })).toHaveAttribute('href', '/tickets')
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(fetchTickets).not.toHaveBeenCalled()
-    // URL の ID は画面に出さない（ほかの文字と一緒に出すことも含めて）
-    expect(screen.getByRole('main').textContent).not.toMatch(/7/)
-  })
-
-  it('「チケット一覧」のリンクで、一覧に戻る', async () => {
-    vi.mocked(fetchTickets).mockResolvedValue(tickets)
-    const { router } = renderRoutes('/tickets/7')
-
-    fireEvent.click(await screen.findByRole('link', { name: 'チケット一覧' }))
-
-    expect(await screen.findByRole('table')).toBeInTheDocument()
-    expect(router.state.location.pathname).toBe('/tickets')
-  })
-
-  it.each(['abc', '0', '01', '1.0', '2147483648'])(
-    'ID が正しい形でない（%s）ときは「チケットが見つかりません」を表示する',
-    async (id) => {
-      renderRoutes(`/tickets/${id}`)
-
-      expect(await detailHeading()).toBeInTheDocument()
-      expect(screen.getByRole('alert')).toHaveTextContent(TICKET_NOT_FOUND_MESSAGE)
-    },
-  )
-
-  it('ログインしていなければ、ログイン画面に移る', async () => {
-    vi.mocked(fetchCurrentUser).mockResolvedValue(null)
-    const { router } = renderRoutes('/tickets/7')
 
     expect(await loginHeading()).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/login')

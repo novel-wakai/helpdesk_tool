@@ -45,14 +45,36 @@ const questionDateFormat = new Intl.DateTimeFormat('ja-JP', {
   day: '2-digit',
 })
 
+// 詳細画面では、時刻（時:分）も表示する
+const questionDateTimeFormat = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
 /**
- * 質問日（BE が返す UTC の日時）を、日本時間の日付（例：2026/03/02）にする。
+ * BE が返す UTC の日時を読む。読めない値のときは null。
  * BE は秒未満を 6 桁で返すが、JavaScript の日時の書式は 3 桁までのため、4 桁目以降を切り捨ててから読む。
- * 読めない値のときは「-」にする。
  */
-export const formatQuestionDate = (value: string) => {
+const parseUtc = (value: string) => {
   const date = new Date(value.replace(/(\.\d{3})\d+/, '$1'))
-  return Number.isNaN(date.getTime()) ? '-' : questionDateFormat.format(date)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** 質問日を、日本時間の日付（例：2026/03/02）にする。読めない値のときは「-」 */
+export const formatQuestionDate = (value: string) => {
+  const date = parseUtc(value)
+  return date === null ? '-' : questionDateFormat.format(date)
+}
+
+/** 質問日を、日本時間の日付と時刻（例：2026/03/02 15:30）にする。読めない値のときは「-」 */
+export const formatQuestionDateTime = (value: string) => {
+  const date = parseUtc(value)
+  return date === null ? '-' : questionDateTimeFormat.format(date)
 }
 
 /** チケット詳細の画面の URL */
