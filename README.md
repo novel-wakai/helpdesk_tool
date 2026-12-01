@@ -138,7 +138,7 @@ poetry install   # helpdesk-be/.venv に作られる（設定は helpdesk-be/poe
 
 ```bash
 poetry run alembic upgrade head   # テーブルを作る（最新のマイグレーションまで適用する）
-make seed                         # テストユーザーとテストチケット（10 件）を作る（作成済みのものは飛ばす）
+make seed                         # テストユーザーとテストチケット（10 件。質疑応答つき）を作る（作成済みのものは飛ばす）
 ```
 
 | メールアドレス | パスワード | アカウントタイプ |

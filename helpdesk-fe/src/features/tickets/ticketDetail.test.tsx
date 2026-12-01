@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fetchCurrentUser, type User } from '../../api/auth'
 import { currentUserQueryKey } from '../../api/queryClient'
-import { fetchTicket, fetchTickets, type TicketDetail } from '../../api/tickets'
+import {
+  fetchTicket,
+  fetchTicketHistories,
+  fetchTickets,
+  postTicketComment,
+  type TicketDetail,
+} from '../../api/tickets'
 import { ticketDetailQueryKey } from '../../hooks/useTickets'
 import { httpError, networkError } from '../../test/axiosError'
 import { renderRoutes } from '../../test/render'
@@ -23,6 +29,9 @@ vi.mock('../../api/tickets', () => ({
   fetchTickets: vi.fn(),
   createTicket: vi.fn(),
   fetchTicket: vi.fn(),
+  fetchTicketHistories: vi.fn(),
+  postTicketComment: vi.fn(),
+  updateTicket: vi.fn(),
 }))
 
 const user: User = {
@@ -42,6 +51,7 @@ const ticket: TicketDetail = {
   created_at: '2026-03-02T15:30:00.123456Z',
   requester_name: 'Test.Employee',
   assignee_name: 'Test.Support',
+  can_edit: false,
 }
 
 const detailHeading = () => screen.findByRole('heading', { name: 'チケット詳細' })
@@ -60,6 +70,9 @@ beforeEach(() => {
   vi.mocked(fetchTickets).mockReset()
   vi.mocked(fetchTickets).mockResolvedValue([])
   vi.mocked(fetchTicket).mockReset()
+  vi.mocked(fetchTicketHistories).mockReset()
+  vi.mocked(fetchTicketHistories).mockResolvedValue([])
+  vi.mocked(postTicketComment).mockReset()
 })
 
 describe('チケットの内容（受け入れ要件）', () => {

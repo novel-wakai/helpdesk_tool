@@ -1,0 +1,12 @@
+from enum import StrEnum
+
+
+class TicketHistoryKind(StrEnum):
+    """対応履歴の種類。
+
+    DB と API にはこの値（英字）で保存・返却する。
+    ステータス変更・担当者になる・担当解除は、それぞれを作るときに足す。
+    """
+
+    COMMENT = "comment"  # 質疑応答（質問・返信）
+    TICKET_UPDATED = "ticket_updated"  # 起票者が要件・詳細を変更した

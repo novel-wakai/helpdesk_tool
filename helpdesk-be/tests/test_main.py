@@ -43,7 +43,7 @@ def test_security_headers(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     ("method", "allowed"),
-    [("POST", True), ("GET", True), ("DELETE", False), ("PUT", False)],
+    [("POST", True), ("GET", True), ("PATCH", True), ("DELETE", False), ("PUT", False)],
 )
 def test_cors_allows_only_needed_methods(client: TestClient, method: str, allowed: bool) -> None:
     """画面（localhost:5173）から使うメソッドだけが、CORS で許可されること。"""

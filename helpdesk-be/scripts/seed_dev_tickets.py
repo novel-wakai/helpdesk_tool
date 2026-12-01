@@ -6,6 +6,7 @@
 - 質問者は社員のテストユーザー（2 人）、担当者はサポート担当のテストユーザー
 - 質問日（作成日時）は、実行した日時から日数をさかのぼった日時にする（一覧の並び順を確かめるため）
 - 同じ質問者・同じタイトルのチケットがすでにあれば、作らずに飛ばす（何度実行してもよい）
+- いくつかのチケットに、質疑応答（対応履歴）を入れる。同じ対応者・同じ内容のものがあれば飛ばす
 - .env の APP_ENV が development でなければ、何もせずに止まる
 """
 
@@ -16,9 +17,11 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 
 from app.core.database import SessionLocal
+from app.domain.ticket_history_kind import TicketHistoryKind
 from app.domain.ticket_status import TicketStatus
 from app.domain.user_role import UserRole
 from app.models.ticket import Ticket
+from app.models.ticket_history import TicketHistory
 from app.models.user import User
 from scripts.seed_dev_users import require_development
 
@@ -134,6 +137,43 @@ DEV_TICKETS = [
 ]
 
 
+@dataclass(frozen=True)
+class DevComment:
+    # どのチケットか（質問者とタイトルで見分ける）
+    requester: str
+    ticket_title: str
+    # 送った人のメールアドレス
+    actor: str
+    content: str
+    # チケットの質問日から、何時間後に送ったことにするか
+    hours_after: int
+
+
+DEV_COMMENTS = [
+    DevComment(
+        EMPLOYEE,
+        "共有フォルダの容量を増やしたい",
+        SUPPORT,
+        "どのくらいの容量が必要か、目安を教えてください。",
+        1,
+    ),
+    DevComment(
+        EMPLOYEE,
+        "共有フォルダの容量を増やしたい",
+        EMPLOYEE,
+        "今の 2 倍ほどあると助かります。\n急ぎではありません。",
+        2,
+    ),
+    DevComment(
+        EMPLOYEE2,
+        "メールの署名を変更したい",
+        SUPPORT,
+        "手順書をお送りしますので、ご確認ください。",
+        3,
+    ),
+]
+
+
 def main() -> None:
     require_development()
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -183,6 +223,40 @@ def main() -> None:
                 )
             )
             print(f"created: {data.title}（{data.status.value}）")
+        db.flush()
+        for comment in DEV_COMMENTS:
+            # 同じ質問者・同じタイトルのチケットを画面から作っていても止まらないよう、
+            # 最初のものにする
+            ticket = db.scalars(
+                select(Ticket)
+                .where(
+                    Ticket.requester_id == users[comment.requester].id,
+                    Ticket.title == comment.ticket_title,
+                )
+                .order_by(Ticket.id)
+                .limit(1)
+            ).one()
+            actor = users[comment.actor]
+            exists = db.scalar(
+                select(TicketHistory.id).where(
+                    TicketHistory.ticket_id == ticket.id,
+                    TicketHistory.actor_id == actor.id,
+                    TicketHistory.content == comment.content,
+                )
+            )
+            if exists is not None:
+                print(f"skip   : 質疑応答（{comment.ticket_title}・作成済み）")
+                continue
+            db.add(
+                TicketHistory(
+                    ticket_id=ticket.id,
+                    kind=TicketHistoryKind.COMMENT,
+                    actor_id=actor.id,
+                    content=comment.content,
+                    created_at=ticket.created_at + timedelta(hours=comment.hours_after),
+                )
+            )
+            print(f"created: 質疑応答（{comment.ticket_title}）")
         db.commit()
 
 

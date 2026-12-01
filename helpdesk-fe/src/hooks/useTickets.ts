@@ -1,6 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { createTicket, fetchTicket, fetchTickets } from '../api/tickets'
+import {
+  createTicket,
+  fetchTicket,
+  fetchTicketHistories,
+  fetchTickets,
+  postTicketComment,
+  updateTicket,
+  type TicketDetail,
+  type TicketHistoryItem,
+  type TicketUpdateRequest,
+} from '../api/tickets'
+import { currentUserQueryKey } from '../api/queryClient'
+import type { User } from '../api/auth'
+import { isUnrecoverableUpdateError } from '../api/ticketErrors'
 import { useCurrentUser } from './useAuth'
 
 /**
@@ -58,5 +71,108 @@ export const useTicketDetail = (ticketId: string | undefined) => {
     queryKey: ticketDetailQueryKey(userId ?? 0, ticketId ?? ''),
     queryFn: () => fetchTicket(ticketId ?? ''),
     enabled: userId !== undefined && ticketId !== undefined,
+  })
+}
+
+/**
+ * 対応履歴を保持するキー。一覧・詳細と同じく、ユーザーごとに分ける
+ * （ログアウト・ログインし直し・ユーザーが替わったときは、queryClient.ts の clearUserData で消える）
+ */
+export const ticketHistoriesQueryKey = (userId: number, ticketId: string) =>
+  ['tickets', 'histories', userId, ticketId] as const
+
+/**
+ * チケットの対応履歴（新しい順）。
+ * ticketId が undefined（URL の ID の形が正しくない）のときは、取得しない。
+ */
+export const useTicketHistories = (ticketId: string | undefined) => {
+  const { data: user } = useCurrentUser()
+  const userId = user?.id
+
+  return useQuery({
+    queryKey: ticketHistoriesQueryKey(userId ?? 0, ticketId ?? ''),
+    queryFn: () => fetchTicketHistories(ticketId ?? ''),
+    enabled: userId !== undefined && ticketId !== undefined,
+  })
+}
+
+/**
+ * 質疑応答を送る。成功したら、そのチケットの対応履歴を取り直す（送った内容を表示する）。
+ * 失敗しても、自動ではやり直さない（二重に送らないため）。
+ *
+ * 成功・失敗を知らせる処理（callbacks）は、送っている間に画面を移っても必ず呼ばれるよう、
+ * ここ（送信そのもの）に付ける（送れたかどうかが分からないままにしないため）。
+ */
+export const usePostTicketComment = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (history: TicketHistoryItem) => void
+    onError: (error: unknown) => void
+  },
+) => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (content: string) => postTicketComment(ticketId, { content }),
+    onSuccess: (history) => {
+      // 取り直しの完了は待たない（送れたことを、すぐ知らせるため）
+      void queryClient.invalidateQueries({ queryKey: ['tickets', 'histories'] })
+      callbacks.onSuccess(history)
+    },
+    onError: (error) => callbacks.onError(error),
+  })
+}
+
+/**
+ * チケットの要件・詳細を変える（起票した本人だけ）。
+ * 成功したら、BE が返した変更後の内容をすぐ詳細に入れ（取り直しを待つ間に、古い内容で編集し直して
+ * 上書きしないため）、一覧と対応履歴を取り直す（変更の記録を表示する）。
+ * 権限がない・見つからない・解決済みで断られたときは、詳細を取り直す（「編集」ボタンを消すため）。
+ * 失敗しても、自動ではやり直さない。
+ *
+ * 成功・失敗を知らせる処理（callbacks）は、送っている間に画面を移っても必ず呼ばれるよう、ここに付ける
+ */
+export const useUpdateTicket = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (ticket: TicketDetail) => void
+    onError: (error: unknown) => void
+  },
+) => {
+  const queryClient = useQueryClient()
+  const { data: user } = useCurrentUser()
+
+  return useMutation({
+    mutationFn: (body: TicketUpdateRequest) => updateTicket(ticketId, body),
+    // 保存を始めたときのユーザーを覚えておく（保存の間に、別のタブで別のユーザーにログインし直した
+    // とき、前のユーザーのチケットを、新しいユーザーのデータとして残さないため）。
+    // ただし、覚えるのは「この画面が知っているユーザー」。別のタブで Cookie が替わり、この画面がまだ
+    // 気づく前（/auth/me を取り直す前）に保存すると、BE は新しいユーザーとして扱う。Cookie はタブの間で
+    // 共有されるため、画面だけでは防げない（BE が新しいユーザーの権限で確かめるので、権限の問題にはならない）
+    onMutate: () => ({ userId: user?.id }),
+    onSuccess: async (ticket, _body, context) => {
+      const userId = context?.userId
+      const currentUser = queryClient.getQueryData<User | null>(currentUserQueryKey)
+      if (userId !== undefined && currentUser?.id === userId) {
+        const key = ticketDetailQueryKey(userId, ticketId)
+        // 保存の前から動いていた読み直しを止める（あとから届いた古い内容で、保存した内容を
+        // 上書きしないため）
+        await queryClient.cancelQueries({ queryKey: key })
+        // 止めるのを待つ間に、ユーザーが替わっていないか確かめ直す
+        if (queryClient.getQueryData<User | null>(currentUserQueryKey)?.id === userId) {
+          queryClient.setQueryData(key, ticket)
+        }
+      }
+      // 取り直しの完了は待たない（変えられたことを、すぐ知らせるため）
+      void queryClient.invalidateQueries({ queryKey: ['tickets', 'list'] })
+      void queryClient.invalidateQueries({ queryKey: ['tickets', 'histories'] })
+      callbacks.onSuccess(ticket)
+    },
+    onError: (error) => {
+      if (isUnrecoverableUpdateError(error)) {
+        void queryClient.invalidateQueries({ queryKey: ['tickets', 'detail'] })
+      }
+      callbacks.onError(error)
+    },
   })
 }

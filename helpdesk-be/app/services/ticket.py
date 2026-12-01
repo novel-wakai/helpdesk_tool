@@ -1,15 +1,20 @@
 from sqlalchemy import ColumnElement, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
+from app.domain.ticket_history_kind import TicketHistoryKind
 from app.domain.ticket_status import TicketStatus
 from app.domain.user_role import UserRole
 from app.models.ticket import Ticket
+from app.models.ticket_history import TicketHistory
 from app.models.user import User
 
 # 非公開を含めて、すべてのチケットを見られるロール
 ROLES_THAT_SEE_ALL_TICKETS = frozenset({UserRole.SUPPORT, UserRole.ADMIN})
 # チケットを作れるロール（社員だけ。ロールが増えても、ここに足さない限り作れない）
 ROLES_THAT_CAN_CREATE_TICKETS = frozenset({UserRole.EMPLOYEE})
+# 要件・詳細を変えられないステータス
+# （対応が終わったあとに質問の中身が変わると、やり取りとかみ合わないため）
+STATUSES_LOCKED_FOR_EDIT = frozenset({TicketStatus.RESOLVED, TicketStatus.CLOSED})
 
 
 def visible_ticket_condition(user: User) -> ColumnElement[bool]:
@@ -74,6 +79,111 @@ def create_ticket(db: Session, user: User, *, title: str, detail: str, is_public
     statement = (
         select(Ticket)
         .where(Ticket.id == ticket.id)
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()
+
+
+def list_ticket_histories(db: Session, ticket: Ticket) -> list[TicketHistory]:
+    """チケットの対応履歴を、対応日時の新しい順に返す（同じ日時のものは、あとに残したものを先にする）。
+
+    画面では、新しいものを上に表示する（チケット一覧と同じ並び）。
+
+    見てよいチケットかどうかは、呼び出し側で確かめる（get_visible_ticket）。
+    対応者は、まとめて読み込む（履歴ごとに SQL を発行しない）。
+    """
+    statement = (
+        select(TicketHistory)
+        .where(TicketHistory.ticket_id == ticket.id)
+        .options(joinedload(TicketHistory.actor))
+        .order_by(TicketHistory.created_at.desc(), TicketHistory.id.desc())
+    )
+    return list(db.scalars(statement))
+
+
+def add_comment(db: Session, user: User, ticket: Ticket, *, content: str) -> TicketHistory:
+    """質疑応答を、対応履歴に残す。対応者はログイン中のユーザー。
+
+    送ってよいかどうか（チケットを見てよいか）は、呼び出し側で確かめる（get_visible_ticket）。
+    """
+    history = TicketHistory(
+        ticket_id=ticket.id,
+        kind=TicketHistoryKind.COMMENT,
+        actor_id=user.id,
+        content=content,
+    )
+    db.add(history)
+    db.commit()
+    # 応答に使う対応者と、DB が決めた対応日時を、まとめて読み込み直す
+    statement = (
+        select(TicketHistory)
+        .where(TicketHistory.id == history.id)
+        .options(joinedload(TicketHistory.actor))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()
+
+
+def is_ticket_requester(user: User, ticket: Ticket) -> bool:
+    """チケットを起票した本人か（要件・詳細を変えられるのは、本人だけ。ロールによらない）。"""
+    return ticket.requester_id == user.id
+
+
+def can_edit_ticket(user: User, ticket: Ticket) -> bool:
+    """要件・詳細を変えられるか。起票した本人で、解決済み・クローズでないとき。"""
+    return is_ticket_requester(user, ticket) and ticket.status not in STATUSES_LOCKED_FOR_EDIT
+
+
+class TicketLockedError(Exception):
+    """解決済み・クローズのため、チケットを変えられない。"""
+
+
+def _changed_fields_message(title_changed: bool, detail_changed: bool) -> str:
+    if title_changed and detail_changed:
+        return "要件と詳細を変更しました"
+    return "要件を変更しました" if title_changed else "詳細を変更しました"
+
+
+def update_ticket(db: Session, user: User, ticket_id: int, *, title: str, detail: str) -> Ticket:
+    """起票者がチケットの要件・詳細を変え、変えた項目を対応履歴に残す。
+
+    起票した本人かどうかは、呼び出し側で確かめる（is_ticket_requester）。
+    ステータスは、ここで行をロックしてから確かめる（確かめてから変えるまでの間に、解決済みに
+    変わっても、変えてしまわないため）。解決済み・クローズなら TicketLockedError。
+    何も変わらないときは、保存も履歴もしない。
+    """
+    ticket = db.scalars(
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if ticket.status in STATUSES_LOCKED_FOR_EDIT:
+        # 行のロックを外す（何も変えていないため、commit しても DB は変わらない）
+        db.commit()
+        raise TicketLockedError
+    title_changed = ticket.title != title
+    detail_changed = ticket.detail != detail
+    if title_changed or detail_changed:
+        ticket.title = title
+        ticket.detail = detail
+        db.add(
+            TicketHistory(
+                ticket_id=ticket.id,
+                kind=TicketHistoryKind.TICKET_UPDATED,
+                actor_id=user.id,
+                content=_changed_fields_message(title_changed, detail_changed),
+            )
+        )
+        db.commit()
+    else:
+        # 行のロックを外す（何も変えていないため、commit しても DB は変わらない）
+        db.commit()
+    # 応答に使う質問者・担当者を、まとめて読み込み直す
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
         .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
         .execution_options(populate_existing=True)
     )

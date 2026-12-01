@@ -146,7 +146,7 @@ def test_support_and_admin_can_view_private_tickets(
 def test_detail_contains_detail_fields_without_email(
     client: TestClient, db_session: Session, employee: User, support: User
 ) -> None:
-    """詳細の項目（ID・要件・詳細・公開設定・ステータス・質問日・質問者名・担当者名）を返すこと。
+    """詳細の項目（ID・要件・詳細・公開設定・ステータス・質問日・質問者名・担当者名・変えられるか）を返すこと。
 
     詳細の本文は改行も含めてそのまま返す。メールアドレスは返さない。
     質問日は UTC であることを明示する。
@@ -175,6 +175,8 @@ def test_detail_contains_detail_fields_without_email(
         "created_at": "2026-03-02T15:30:00.123456Z",
         "requester_name": "Test.Employee",
         "assignee_name": "Test.Support",
+        # 起票した本人で、対応中なので変えられる（決まりは test_ticket_edit.py で確かめる）
+        "can_edit": True,
     }
     assert "@example.com" not in response.text
 
