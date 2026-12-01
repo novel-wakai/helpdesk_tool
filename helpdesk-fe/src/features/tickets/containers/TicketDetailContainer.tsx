@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 
 import { isUnrecoverableUpdateError } from '../../../api/ticketErrors'
@@ -20,13 +20,15 @@ import {
   TicketDetailPage,
 } from '../presentational/TicketDetailPage'
 import { TicketEditDialog } from '../presentational/TicketEditDialog'
-import { TicketHistoryList } from '../presentational/TicketHistoryList'
-import { isValidTicketId } from '../ticketDisplay'
+import { TicketHistoryList, type ReplyState } from '../presentational/TicketHistoryList'
+import { isValidTicketId, replyButtonId } from '../ticketDisplay'
 import {
   TICKET_COMMENT_FAILED_TITLE,
+  TICKET_REPLY_FAILED_TITLE,
   TICKET_UPDATE_FAILED_TITLE,
   ticketCommentErrorReason,
   ticketCommentSentMessage,
+  ticketReplySentMessage,
   ticketUpdatedMessage,
   ticketUpdateErrorReason,
   toUpdateRequest,
@@ -34,7 +36,7 @@ import {
 } from '../ticketForm'
 
 /** 対応履歴（チケットを読み込めたときに、質疑応答の入力欄の下に表示する） */
-const TicketHistorySection = ({ ticketId }: { ticketId: string }) => {
+const TicketHistorySection = ({ ticketId, reply }: { ticketId: string; reply: ReplyState }) => {
   const histories = useTicketHistories(ticketId)
   // 「再読み込み」を押して、読み直している間か（詳細と同じく、エラーの表示のまま待つ）
   const [isRetryRequested, setIsRetryRequested] = useState(false)
@@ -56,8 +58,96 @@ const TicketHistorySection = ({ ticketId }: { ticketId: string }) => {
       }}
       isRetrying={histories.isFetching && historyState === 'error'}
       errorCount={histories.errorUpdateCount}
+      reply={reply}
     />
   )
+}
+
+/**
+ * 質疑応答への返信（入力欄の開け閉め・入力中の内容・送信）。質疑応答と同じく、この画面で持つ
+ * （チケットや対応履歴の読み直しに失敗して欄が一時的に消えても、入力した内容をなくさないため）。
+ * 同時に開ける入力欄は 1 つだけ
+ */
+const useReplyDraft = (ticketId: string): ReplyState => {
+  const [targetId, setTargetId] = useState<number | null>(null)
+  const [content, setContent] = useState('')
+  const [isSending, setIsSending] = useState(false)
+  // 入力欄にフォーカスを移すか（「返信」ボタンを押したときだけ）
+  const [shouldFocus, setShouldFocus] = useState(false)
+  const onFocused = useCallback(() => setShouldFocus(false), [])
+  // 入力欄を閉じたあとに、フォーカスを戻す「返信」ボタン（押したボタン）
+  const openerIdRef = useRef<number | null>(null)
+  const post = usePostTicketComment(ticketId, {
+    // 送れたかどうかは、送っている間に画面を移っても知らせる（usePostTicketComment）
+    onSuccess: (history) => {
+      toaster.create({
+        id: `ticket-reply-sent-${history.id}`,
+        type: 'success',
+        title: ticketReplySentMessage(ticketId),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketCommentErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_REPLY_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  const close = () => {
+    setTargetId(null)
+    setContent('')
+    const openerId = openerIdRef.current
+    if (openerId !== null) {
+      document.getElementById(replyButtonId(openerId))?.focus()
+    }
+  }
+
+  return {
+    targetId,
+    content,
+    onChange: setContent,
+    isSubmitting: isSending,
+    shouldFocus,
+    onFocused,
+    onOpen: (rootId, openerId) => {
+      // 送信中は、ほかの入力欄に切り替えない（送っている内容が分からなくならないように）
+      if (isSending) {
+        return
+      }
+      openerIdRef.current = openerId
+      // 同じコメントへの入力欄が開いているときも、入力欄に移る
+      setShouldFocus(true)
+      if (rootId !== targetId) {
+        // ほかのコメントへの入力欄に切り替える（同時に開けるのは 1 つだけ。入力中の内容は捨てる）
+        setTargetId(rootId)
+        setContent('')
+      }
+    },
+    onCancel: close,
+    onSubmit: (value) => {
+      if (targetId === null) {
+        return
+      }
+      setIsSending(true)
+      post.mutate(
+        { content: value, parentId: targetId },
+        {
+          // 送れたら閉じる。送れなかったら、開いたまま入力を残す（書き直さなくて済むように）
+          onSuccess: close,
+          onSettled: () => setIsSending(false),
+        },
+      )
+    },
+  }
 }
 
 /**
@@ -97,13 +187,16 @@ const useCommentDraft = (ticketId: string) => {
 
   const submit = (value: string, onSent: () => void) => {
     setIsSending(true)
-    postComment.mutate(value, {
-      onSuccess: () => {
-        setContent('')
-        onSent()
+    postComment.mutate(
+      { content: value },
+      {
+        onSuccess: () => {
+          setContent('')
+          onSent()
+        },
+        onSettled: () => setIsSending(false),
       },
-      onSettled: () => setIsSending(false),
-    })
+    )
   }
 
   return { content, setContent, isSending, submit }
@@ -223,6 +316,7 @@ const useTicketEdit = (
 const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
   const isValidId = isValidTicketId(ticketId)
   const draft = useCommentDraft(ticketId ?? '')
+  const reply = useReplyDraft(ticketId ?? '')
   // ID の形が正しくないときは、API を呼ばずに「見つかりません」にする
   const { data, isPending, isError, isFetching, error, refetch, errorUpdateCount, dataUpdatedAt } =
     useTicketDetail(isValidId ? ticketId : undefined)
@@ -278,7 +372,7 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
                 onSubmit={draft.submit}
                 isSubmitting={draft.isSending}
               />
-              <TicketHistorySection ticketId={ticketId} />
+              <TicketHistorySection ticketId={ticketId} reply={reply} />
             </>
           )
         }

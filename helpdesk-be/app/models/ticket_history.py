@@ -32,6 +32,13 @@ class TicketHistory(Base):
     actor_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), index=True, comment="対応者。システムが残したものは NULL"
     )
+    # 返信先の質疑応答（元のコメント）。返信でなければ NULL。返信は 1 段だけ（返信先は、返信でない
+    # 同じチケットの質疑応答に限る。API で確かめる）
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ticket_histories.id", name="fk_ticket_histories_parent_id"),
+        index=True,
+        comment="返信先の質疑応答。返信でなければ NULL",
+    )
     # 質疑応答の上限（TICKET_COMMENT_MAX_LENGTH 文字）は API で確かめる
     content: Mapped[str] = mapped_column(Text, comment="対応内容")
     # 秒未満（マイクロ秒）まで保存する（同じ秒に残った履歴も、残った順に並べるため）

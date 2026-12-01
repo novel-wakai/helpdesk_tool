@@ -2,7 +2,15 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_serializer,
+    field_validator,
+)
 
 from app.domain.ticket_history_kind import TicketHistoryKind
 from app.domain.ticket_status import TicketStatus
@@ -190,6 +198,9 @@ class TicketCommentRequest(BaseModel):
 
     # 送る内容。改行はそのまま残す。1〜1000 文字（空白だけは不可）
     content: str = Field(max_length=_RAW_MAX_LENGTH)
+    # 返信するときの、返信先の質疑応答（元のコメント）の ID。返信でなければ省略か null。
+    # 整数だけを受け付ける（"1" や 1.0 は 422）
+    parent_id: StrictInt | None = Field(default=None, ge=1, le=2**31 - 1)
 
     @field_validator("content")
     @classmethod
@@ -209,6 +220,8 @@ class TicketHistoryItem(BaseModel):
     created_at: datetime
     actor_name: str | None
     content: str
+    # 返信先の質疑応答の ID。返信でなければ null（まとまりは画面で組み立てる）
+    parent_id: int | None
 
     @field_serializer("created_at")
     def serialize_created_at(self, value: datetime) -> str:
@@ -222,6 +235,7 @@ class TicketHistoryItem(BaseModel):
             created_at=history.created_at,
             actor_name=history.actor.display_name if history.actor else None,
             content=history.content,
+            parent_id=history.parent_id,
         )
 
 

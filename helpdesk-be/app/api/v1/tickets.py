@@ -20,6 +20,7 @@ from app.schemas.ticket import (
     TicketUpdateRequest,
 )
 from app.services.ticket import (
+    ReplyTargetError,
     TicketLockedError,
     add_comment,
     can_create_ticket,
@@ -36,6 +37,7 @@ CREATE_FORBIDDEN_MESSAGE = "チケットを登録する権限がありません"
 TICKET_NOT_FOUND_MESSAGE = "チケットが見つかりません"
 EDIT_FORBIDDEN_MESSAGE = "チケットを変更する権限がありません"
 EDIT_LOCKED_MESSAGE = "解決済み・クローズのチケットは変更できません"
+REPLY_TARGET_INVALID_MESSAGE = "返信先の質疑応答が見つかりません"
 # チケットの ID（DB の INT）として取りうる範囲。範囲外は 422 にする
 TICKET_ID_MAX = 2**31 - 1
 # ID は数字だけ（先頭の 0・符号・空白・小数点などは受け付けない）。
@@ -185,8 +187,18 @@ def post_ticket_comment(
 
     チケットを見られる人は、誰でも送れる（社員は、他人の公開チケットにも送れる。業務の決まり）。
     見られないチケットは 404 にする（チケットがあることを知らせない）。
+    parent_id を付けると、その質疑応答への返信にする。返信先が、このチケットの、返信でない質疑応答で
+    なければ 422（ほかのチケットの履歴があるかどうかは、応答から分からないよう、どれも同じ応答）。
     残した対応履歴の 1 件を返す。
     """
     ticket = get_visible_ticket_or_404(db, current_user, ticket_id)
-    history = add_comment(db, current_user, ticket, content=body.content)
+    try:
+        history = add_comment(
+            db, current_user, ticket, content=body.content, parent_id=body.parent_id
+        )
+    except ReplyTargetError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=REPLY_TARGET_INVALID_MESSAGE,
+        ) from None
     return TicketHistoryItem.from_history(history)

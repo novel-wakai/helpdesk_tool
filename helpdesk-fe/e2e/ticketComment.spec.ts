@@ -9,6 +9,9 @@ const OWN_TICKET_TITLE = '社内ポータルにログインできない'
 // make seed のテストチケット（ddd@example.com が質問者の公開チケット。サポート担当の返信がある）
 const OTHERS_PUBLIC_TICKET_TITLE = 'メールの署名を変更したい'
 const OTHERS_PUBLIC_TICKET_REPLY = '手順書をお送りしますので、ご確認ください。'
+// make seed のテストチケット（aaa@example.com が質問者の非公開チケット。サポート担当の質問がある）
+const OWN_TICKET_WITH_QUESTION = '共有フォルダの容量を増やしたい'
+const SUPPORT_QUESTION = 'どのくらいの容量が必要か、目安を教えてください。'
 
 const screenshot = (page: Page, name: string) =>
   page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true })
@@ -120,4 +123,41 @@ test('何も入力せずに送ると、理由を表示して送らない', async
   await expect(page.getByText('質疑応答を入力してください')).toBeVisible()
   await expect(commentInput(page)).toBeFocused()
   expect(posted).toBe(false)
+})
+
+test('質疑応答に返信すると、トーストで知らせ、元のコメントの下に表示される', async ({ page }) => {
+  await login(page)
+  const ticketId = await openTicket(page, OWN_TICKET_WITH_QUESTION)
+  const question = histories(page)
+    .getByRole('listitem')
+    .filter({ hasText: SUPPORT_QUESTION })
+    .first()
+  const replyText = `E2E 返信 ${Date.now()}`
+
+  await question
+    .getByRole('button', { name: /^返信（Test\.Support・.+ のコメントへ）$/ })
+    .first()
+    .click()
+  const form = page.getByRole('form', { name: 'Test.Support への返信' })
+  await expect(form.getByRole('textbox', { name: /^返信の内容/ })).toBeFocused()
+  await form.getByRole('textbox', { name: /^返信の内容/ }).fill(replyText)
+  await form.getByRole('button', { name: '送信' }).click()
+
+  await expect(toastTitle(page, `ID:${ticketId} 返信を送信しました`)).toBeVisible()
+  await expect(form).toBeHidden()
+  // 元のコメントの下の返信のまとまりの、いちばん上（返信も新しい順）
+  const replies = question.getByRole('list', { name: 'Test.Support のコメントへの返信' })
+  await expect(replies.getByRole('listitem').first()).toContainText(replyText)
+  await expect(replies.getByRole('listitem').first()).toContainText('Test.Employee')
+  await screenshot(page, '03-reply-sent')
+
+  // 再読み込みしても、元のコメントの下に残っている
+  await page.reload()
+  await expect(
+    histories(page)
+      .getByRole('listitem')
+      .filter({ hasText: SUPPORT_QUESTION })
+      .first()
+      .getByRole('list', { name: 'Test.Support のコメントへの返信' }),
+  ).toContainText(replyText)
 })

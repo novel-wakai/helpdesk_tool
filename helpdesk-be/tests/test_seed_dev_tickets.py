@@ -83,6 +83,16 @@ def test_dev_comments_belong_to_dev_tickets() -> None:
         )
         assert can_view, comment.content
         assert 0 < len(comment.content) <= TICKET_COMMENT_MAX_LENGTH
+        if comment.reply_to is not None:
+            # 返信先は、同じチケットの、前に入れる返信でない質疑応答
+            earlier = DEV_COMMENTS[: DEV_COMMENTS.index(comment)]
+            assert any(
+                c.content == comment.reply_to
+                and c.reply_to is None
+                and (c.requester, c.ticket_title) == (comment.requester, comment.ticket_title)
+                for c in earlier
+            ), comment.content
+    assert any(c.reply_to is not None for c in DEV_COMMENTS)
 
 
 @pytest.fixture
@@ -112,6 +122,11 @@ def test_seed_creates_tickets_once(seed_db: Session) -> None:
     assert count == len(DEV_TICKETS)
     comments = seed_db.scalar(select(func.count()).select_from(TicketHistory))
     assert comments == len(DEV_COMMENTS)
+    # 返信は、返信先の質疑応答に結び付ける
+    reply = seed_db.scalars(select(TicketHistory).where(TicketHistory.parent_id.is_not(None))).one()
+    parent = seed_db.get(TicketHistory, reply.parent_id)
+    assert parent is not None
+    assert parent.ticket_id == reply.ticket_id
 
 
 def test_seed_works_when_same_title_ticket_exists(seed_db: Session) -> None:
@@ -133,6 +148,8 @@ def test_seed_works_when_same_title_ticket_exists(seed_db: Session) -> None:
             requester_id=requester.id,
         )
     )
+    # 返信を先に消す（返信先を先に消すと、外部キーの制約で消せない）
+    seed_db.execute(delete(TicketHistory).where(TicketHistory.parent_id.is_not(None)))
     seed_db.execute(delete(TicketHistory))
     seed_db.flush()
 

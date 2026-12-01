@@ -102,16 +102,36 @@ def list_ticket_histories(db: Session, ticket: Ticket) -> list[TicketHistory]:
     return list(db.scalars(statement))
 
 
-def add_comment(db: Session, user: User, ticket: Ticket, *, content: str) -> TicketHistory:
-    """質疑応答を、対応履歴に残す。対応者はログイン中のユーザー。
+class ReplyTargetError(Exception):
+    """返信先が、このチケットの、返信でない質疑応答ではない。"""
+
+
+def add_comment(
+    db: Session, user: User, ticket: Ticket, *, content: str, parent_id: int | None = None
+) -> TicketHistory:
+    """質疑応答（返信を含む）を、対応履歴に残す。対応者はログイン中のユーザー。
 
     送ってよいかどうか（チケットを見てよいか）は、呼び出し側で確かめる（get_visible_ticket）。
+    返信のときは、返信先が同じチケットの、返信でない質疑応答であることを確かめる（返信は 1 段だけ。
+    システムの記録やチケットの変更には返信できない）。そうでなければ ReplyTargetError。
     """
+    if parent_id is not None:
+        parent = db.scalar(
+            select(TicketHistory.id).where(
+                TicketHistory.id == parent_id,
+                TicketHistory.ticket_id == ticket.id,
+                TicketHistory.kind == TicketHistoryKind.COMMENT,
+                TicketHistory.parent_id.is_(None),
+            )
+        )
+        if parent is None:
+            raise ReplyTargetError
     history = TicketHistory(
         ticket_id=ticket.id,
         kind=TicketHistoryKind.COMMENT,
         actor_id=user.id,
         content=content,
+        parent_id=parent_id,
     )
     db.add(history)
     db.commit()

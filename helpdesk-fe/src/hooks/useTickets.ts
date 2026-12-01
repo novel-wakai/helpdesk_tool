@@ -113,7 +113,12 @@ export const usePostTicketComment = (
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: (content: string) => postTicketComment(ticketId, { content }),
+    // parentId を付けると、その質疑応答への返信にする
+    mutationFn: ({ content, parentId }: { content: string; parentId?: number }) =>
+      postTicketComment(
+        ticketId,
+        parentId === undefined ? { content } : { content, parent_id: parentId },
+      ),
     onSuccess: (history) => {
       // 取り直しの完了は待たない（送れたことを、すぐ知らせるため）
       void queryClient.invalidateQueries({ queryKey: ['tickets', 'histories'] })

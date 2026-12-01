@@ -166,6 +166,15 @@ export const ticketCommentSentMessage = (ticketId: string) =>
 
 export const TICKET_COMMENT_FAILED_TITLE = '質疑応答を送信できませんでした'
 
+/** 返信の入力を確かめ、誤りの理由を返す（誤りがなければ undefined。決まりは質疑応答と同じ） */
+export const validateReply = (content: string) =>
+  validateMultilineText(content, '返信', TICKET_COMMENT_MAX_LENGTH)
+
+/** 返信を送れたときの知らせ（例：「ID:1234 返信を送信しました」）。ID はチケットの ID */
+export const ticketReplySentMessage = (ticketId: string) => `ID:${ticketId} 返信を送信しました`
+
+export const TICKET_REPLY_FAILED_TITLE = '返信を送信できませんでした'
+
 /** 質疑応答を送れなかった原因を、利用者に分かる言葉にする（401 は null） */
 export const ticketCommentErrorReason = (error: unknown): string | null =>
   requestErrorReason(error, {

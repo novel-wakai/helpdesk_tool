@@ -43,13 +43,17 @@ def add_history(
     actor: User | None,
     content: str,
     created_at: datetime,
+    *,
+    kind: TicketHistoryKind = TicketHistoryKind.COMMENT,
+    parent: TicketHistory | None = None,
 ) -> TicketHistory:
     history = TicketHistory(
         ticket_id=ticket.id,
-        kind=TicketHistoryKind.COMMENT,
+        kind=kind,
         actor_id=actor.id if actor else None,
         content=content,
         created_at=created_at,
+        parent_id=parent.id if parent else None,
     )
     db.add(history)
     db.flush()
@@ -155,7 +159,8 @@ def test_employee_posts_comment_to_own_ticket(
     assert body["actor_name"] == "Test.Employee"
     assert body["content"] == content
     assert body["created_at"].endswith("Z")
-    assert set(body) == {"id", "kind", "created_at", "actor_name", "content"}
+    assert set(body) == {"id", "kind", "created_at", "actor_name", "content", "parent_id"}
+    assert body["parent_id"] is None
     assert "@example.com" not in response.text
     history = db_session.scalars(select(TicketHistory)).one()
     assert history.id == body["id"]
@@ -447,6 +452,7 @@ def test_history_fields_without_email(
                 "created_at": "2026-03-02T15:30:00.123456Z",
                 "actor_name": "Test.Support",
                 "content": "1 行目\n2 行目 <b>タグ</b>",
+                "parent_id": None,
             }
         ]
     }
@@ -583,3 +589,173 @@ def test_histories_with_invalid_ticket_id_is_rejected(
     login_as(client, employee)
 
     assert client.get(histories_url(ticket_id)).status_code == 422
+
+
+# --- 返信（parent_id を付けて送る） ---
+
+REPLY_TARGET_INVALID_BODY = {"detail": "返信先の質疑応答が見つかりません"}
+
+
+def test_reply_to_comment(
+    client: TestClient, db_session: Session, employee: User, support: User, own_ticket: Ticket
+) -> None:
+    """質疑応答に返信できること。返信先（parent_id）を残し、応答と対応履歴に含めること。"""
+    question = add_history(db_session, own_ticket, employee, "質問", datetime(2026, 3, 2, 9, 0))
+    login_as(client, support)
+
+    response = client.post(
+        comments_url(own_ticket.id), json={"content": "返信です", "parent_id": question.id}
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["parent_id"] == question.id
+    assert body["kind"] == "comment"
+    assert body["actor_name"] == "Test.Support"
+    saved = db_session.scalars(select(TicketHistory).where(TicketHistory.id == body["id"])).one()
+    assert saved.parent_id == question.id
+    items = client.get(histories_url(own_ticket.id)).json()["items"]
+    assert {item["id"]: item["parent_id"] for item in items} == {
+        question.id: None,
+        body["id"]: question.id,
+    }
+
+
+def test_employee_can_reply_on_others_public_ticket(
+    client: TestClient,
+    db_session: Session,
+    employee: User,
+    other_employee: User,
+    others_public: Ticket,
+) -> None:
+    """返信できる人は、質疑応答と同じ（チケットを見られる人は誰でも）。"""
+    question = add_history(
+        db_session, others_public, other_employee, "質問", datetime(2026, 3, 2, 9, 0)
+    )
+    login_as(client, employee)
+
+    response = client.post(
+        comments_url(others_public.id), json={"content": "返信", "parent_id": question.id}
+    )
+
+    assert response.status_code == 201
+
+
+def test_reply_to_hidden_ticket_is_404(
+    client: TestClient,
+    db_session: Session,
+    employee: User,
+    other_employee: User,
+    others_private: Ticket,
+) -> None:
+    """見られないチケットへの返信は、返信先があっても 404（チケットの確認が先）。"""
+    question = add_history(
+        db_session, others_private, other_employee, "質問", datetime(2026, 3, 2, 9, 0)
+    )
+    login_as(client, employee)
+
+    response = client.post(
+        comments_url(others_private.id), json={"content": "返信", "parent_id": question.id}
+    )
+
+    assert response.status_code == 404
+    assert history_count(db_session) == 1
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["missing", "other_ticket", "reply", "ticket_updated"],
+)
+def test_invalid_reply_target_is_rejected(
+    client: TestClient,
+    db_session: Session,
+    employee: User,
+    other_employee: User,
+    own_ticket: Ticket,
+    target: str,
+) -> None:
+    """返信先が、このチケットの、返信でない質疑応答でなければ 422 にし、何も残さないこと。
+
+    - missing：存在しない
+    - other_ticket：ほかのチケット（見られないチケットを含む）の質疑応答
+    - reply：返信（返信は 1 段だけ）
+    - ticket_updated：チケットの変更の記録（質疑応答ではない）
+    どれも同じ応答にする（ほかのチケットの履歴があるかどうかを知らせない）。
+    """
+    question = add_history(db_session, own_ticket, employee, "質問", datetime(2026, 3, 2, 9, 0))
+    others = add_ticket(db_session, "他人の非公開", other_employee, is_public=False)
+    others_question = add_history(
+        db_session, others, other_employee, "他人の質問", datetime(2026, 3, 2, 9, 0)
+    )
+    reply = add_history(
+        db_session, own_ticket, employee, "返信", datetime(2026, 3, 2, 10, 0), parent=question
+    )
+    updated = add_history(
+        db_session,
+        own_ticket,
+        employee,
+        "要件を変更しました",
+        datetime(2026, 3, 2, 11, 0),
+        kind=TicketHistoryKind.TICKET_UPDATED,
+    )
+    parent_id = {
+        "missing": updated.id + 1000,
+        "other_ticket": others_question.id,
+        "reply": reply.id,
+        "ticket_updated": updated.id,
+    }[target]
+    before = history_count(db_session)
+    login_as(client, employee)
+
+    response = client.post(
+        comments_url(own_ticket.id), json={"content": "返信", "parent_id": parent_id}
+    )
+
+    assert response.status_code == 422
+    assert response.json() == REPLY_TARGET_INVALID_BODY
+    assert history_count(db_session) == before
+
+
+@pytest.mark.parametrize(
+    "parent_id",
+    [
+        pytest.param("1", id="文字の数字"),
+        pytest.param(1.0, id="小数"),
+        pytest.param(True, id="真偽値"),
+        pytest.param(0, id="0"),
+        pytest.param(-1, id="負"),
+        pytest.param(2**31, id="上限超え"),
+    ],
+)
+def test_parent_id_must_be_positive_integer(
+    client: TestClient,
+    db_session: Session,
+    employee: User,
+    own_ticket: Ticket,
+    parent_id: object,
+) -> None:
+    """parent_id は 1〜2147483647 の整数だけを受け付けること（文字・小数・真偽値は 422）。
+
+    返信先を探す前の、入力の確認で断る（応答は、入力の誤りの形。返信先が見つからないときの形ではない）。
+    """
+    login_as(client, employee)
+
+    response = client.post(
+        comments_url(own_ticket.id), json={"content": "返信", "parent_id": parent_id}
+    )
+
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], list)
+    assert history_count(db_session) == 0
+
+
+def test_null_parent_id_is_top_level_comment(
+    client: TestClient, employee: User, own_ticket: Ticket
+) -> None:
+    """parent_id が null なら、返信ではない質疑応答として残すこと。"""
+    login_as(client, employee)
+
+    response = client.post(comments_url(own_ticket.id), json={"content": "質問", "parent_id": None})
+
+    assert response.status_code == 201
+    assert response.json()["parent_id"] is None

@@ -14,6 +14,8 @@ import {
   toCreateRequest,
   toUpdateRequest,
   validateComment,
+  validateReply,
+  ticketReplySentMessage,
   validateTicketForm,
   validateTicketText,
   type TicketFormValues,
@@ -242,5 +244,19 @@ describe('チケットの変更', () => {
 
   it('ほかの操作では、409 を「サーバーでエラー」として扱う（今までどおり）', () => {
     expect(ticketCommentErrorReason(httpError(409))).toContain('サーバーでエラーが起きました')
+  })
+})
+
+describe('返信', () => {
+  it('決まりは質疑応答と同じで、言葉だけ「返信」にする', () => {
+    expect(validateReply('返信')).toBeUndefined()
+    expect(validateReply(' \n')).toBe('返信を入力してください')
+    expect(validateReply('あ'.repeat(1001))).toBe('返信は 1000 文字以内で入力してください')
+    expect(validateReply('あ'.repeat(1000))).toBeUndefined()
+    expect(validateReply('制御\u0000')).toBe('返信に使えない文字が含まれています')
+  })
+
+  it('送れたときは、チケットの ID が分かる形で知らせる', () => {
+    expect(ticketReplySentMessage('1234')).toBe('ID:1234 返信を送信しました')
   })
 })

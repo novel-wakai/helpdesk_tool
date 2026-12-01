@@ -6,7 +6,8 @@
 - 質問者は社員のテストユーザー（2 人）、担当者はサポート担当のテストユーザー
 - 質問日（作成日時）は、実行した日時から日数をさかのぼった日時にする（一覧の並び順を確かめるため）
 - 同じ質問者・同じタイトルのチケットがすでにあれば、作らずに飛ばす（何度実行してもよい）
-- いくつかのチケットに、質疑応答（対応履歴）を入れる。同じ対応者・同じ内容のものがあれば飛ばす
+- いくつかのチケットに、質疑応答（対応履歴）を入れる（返信も 1 件）。
+  同じ対応者・同じ内容のものがあれば飛ばす
 - .env の APP_ENV が development でなければ、何もせずに止まる
 """
 
@@ -147,6 +148,8 @@ class DevComment:
     content: str
     # チケットの質問日から、何時間後に送ったことにするか
     hours_after: int
+    # 返信のときは、返信先（同じチケットの質疑応答）の内容。返信でなければ None
+    reply_to: str | None = None
 
 
 DEV_COMMENTS = [
@@ -170,6 +173,14 @@ DEV_COMMENTS = [
         SUPPORT,
         "手順書をお送りしますので、ご確認ください。",
         3,
+    ),
+    DevComment(
+        EMPLOYEE2,
+        "メールの署名を変更したい",
+        EMPLOYEE2,
+        "ありがとうございます。手順書のとおりに変更できました。",
+        4,
+        reply_to="手順書をお送りしますので、ご確認ください。",
     ),
 ]
 
@@ -247,6 +258,18 @@ def main() -> None:
             if exists is not None:
                 print(f"skip   : 質疑応答（{comment.ticket_title}・作成済み）")
                 continue
+            parent_id = None
+            if comment.reply_to is not None:
+                parent_id = db.scalars(
+                    select(TicketHistory.id)
+                    .where(
+                        TicketHistory.ticket_id == ticket.id,
+                        TicketHistory.content == comment.reply_to,
+                        TicketHistory.parent_id.is_(None),
+                    )
+                    .order_by(TicketHistory.id)
+                    .limit(1)
+                ).one()
             db.add(
                 TicketHistory(
                     ticket_id=ticket.id,
@@ -254,8 +277,11 @@ def main() -> None:
                     actor_id=actor.id,
                     content=comment.content,
                     created_at=ticket.created_at + timedelta(hours=comment.hours_after),
+                    parent_id=parent_id,
                 )
             )
+            # 返信先として、あとの質疑応答から探せるようにする
+            db.flush()
             print(f"created: 質疑応答（{comment.ticket_title}）")
         db.commit()
 

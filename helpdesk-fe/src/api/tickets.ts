@@ -76,6 +76,8 @@ export type TicketHistoryItem = {
   /** 対応者の表示名。システムが残したものは null */
   actor_name: string | null
   content: string
+  /** 返信先の質疑応答の ID。返信でなければ null（返信は 1 段だけ） */
+  parent_id: number | null
 }
 
 type TicketHistoryListResponse = {
@@ -96,6 +98,8 @@ export const fetchTicketHistories = async (ticketId: string): Promise<TicketHist
 /** 質疑応答を送るときに送る項目（送った人・日時は BE が決める） */
 export type TicketCommentRequest = {
   content: string
+  /** 返信するときの、返信先の質疑応答（返信でない元のコメント）の ID */
+  parent_id?: number
 }
 
 /** 質疑応答（質問・返信）を送る。対応履歴に残った 1 件を返す */

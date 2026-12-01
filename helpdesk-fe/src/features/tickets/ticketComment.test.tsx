@@ -59,6 +59,7 @@ const history = (id: number, overrides: Partial<TicketHistoryItem> = {}): Ticket
   created_at: '2026-03-02T15:30:00.000000Z',
   actor_name: 'Test.Support',
   content: `履歴 ${id}`,
+  parent_id: null,
   ...overrides,
 })
 
