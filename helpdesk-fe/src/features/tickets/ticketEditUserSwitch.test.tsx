@@ -31,6 +31,7 @@ vi.mock('../../api/tickets', () => ({
   fetchTicketHistories: vi.fn(),
   postTicketComment: vi.fn(),
   updateTicket: vi.fn(),
+  changeTicketStatus: vi.fn(),
 }))
 
 const user: User = {
@@ -50,6 +51,7 @@ const ticket: TicketDetail = {
   requester_name: 'Test.Employee',
   assignee_name: null,
   can_edit: true,
+  allowed_statuses: [],
 }
 
 const updated: TicketDetail = { ...ticket, title: '新しい要件', detail: '新しい詳細' }

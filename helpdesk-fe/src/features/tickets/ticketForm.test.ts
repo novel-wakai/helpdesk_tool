@@ -8,6 +8,8 @@ import {
   ticketCommentErrorReason,
   ticketCommentSentMessage,
   ticketCreatedMessage,
+  ticketStatusChangedMessage,
+  ticketStatusChangeErrorReason,
   ticketCreateErrorReason,
   ticketUpdatedMessage,
   ticketUpdateErrorReason,
@@ -258,5 +260,29 @@ describe('返信', () => {
 
   it('送れたときは、チケットの ID が分かる形で知らせる', () => {
     expect(ticketReplySentMessage('1234')).toBe('ID:1234 返信を送信しました')
+  })
+})
+
+describe('ステータスの変更', () => {
+  it('変えたときは、チケットの ID と変えた先が分かる形で知らせる', () => {
+    expect(ticketStatusChangedMessage('1234', '対応中')).toBe(
+      'ID:1234 ステータスを「対応中」に変更しました',
+    )
+  })
+
+  it.each([
+    ['接続できない', networkError(), 'サーバーに接続できませんでした'],
+    ['403', httpError(403), 'ステータスを変更する権限がありません'],
+    ['404', httpError(404), 'チケットが見つかりません'],
+    ['409', httpError(409), '今のステータスからは、そのステータスに変更できません'],
+    ['500', httpError(500), 'サーバーでエラーが起きました'],
+  ])('変えられなかったとき（%s）は、原因が分かる言葉にする', (_, error, expected) => {
+    const reason = ticketStatusChangeErrorReason(error)
+    expect(reason).toContain(expected)
+    expect(reason).not.toMatch(/status code|Network Error/)
+  })
+
+  it('401 は知らせない', () => {
+    expect(ticketStatusChangeErrorReason(httpError(401))).toBeNull()
   })
 })

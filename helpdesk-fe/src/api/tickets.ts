@@ -50,6 +50,11 @@ export type TicketDetail = TicketListItem & {
    * 決まりは BE が持ち、画面はこれを見て「編集」ボタンを出すだけ
    */
   can_edit: boolean
+  /**
+   * ログイン中のユーザーが、今のステータスから変えられる先（担当者と管理者だけ。ほかの人は空）。
+   * 決まりは BE が持ち、画面はこれを見てボタンを出すだけ
+   */
+  allowed_statuses: TicketStatus[]
 }
 
 /**
@@ -62,10 +67,11 @@ export const fetchTicket = async (ticketId: string): Promise<TicketDetail> => {
 }
 
 /**
- * 対応履歴の種類（comment：質疑応答、ticket_updated：起票者が要件・詳細を変更した）。
- * ステータス変更などは、あとで足す
+ * 対応履歴の種類（comment：質疑応答、ticket_updated：起票者が要件・詳細を変更した、
+ * status_changed：担当者・管理者がステータスを変更した）。
+ * 担当者になる・担当解除は、あとで足す
  */
-export type TicketHistoryKind = 'comment' | 'ticket_updated'
+export type TicketHistoryKind = 'comment' | 'ticket_updated' | 'status_changed'
 
 /** 対応履歴の 1 件（BE の GET /tickets/{ID}/histories が返す項目） */
 export type TicketHistoryItem = {
@@ -131,6 +137,21 @@ export const updateTicket = async (
   const { data } = await apiClient.patch<TicketDetail>(
     `/tickets/${encodeURIComponent(ticketId)}`,
     body,
+  )
+  return data
+}
+
+/**
+ * チケットのステータスを変える（担当者と管理者だけ。移れない先は 409）。
+ * 変えたあとのチケット詳細を返す
+ */
+export const changeTicketStatus = async (
+  ticketId: string,
+  status: TicketStatus,
+): Promise<TicketDetail> => {
+  const { data } = await apiClient.patch<TicketDetail>(
+    `/tickets/${encodeURIComponent(ticketId)}/status`,
+    { status },
   )
   return data
 }

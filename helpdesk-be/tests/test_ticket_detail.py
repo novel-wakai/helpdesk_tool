@@ -177,6 +177,8 @@ def test_detail_contains_detail_fields_without_email(
         "assignee_name": "Test.Support",
         # 起票した本人で、対応中なので変えられる（決まりは test_ticket_edit.py で確かめる）
         "can_edit": True,
+        # 起票者は担当者でも管理者でもないため、ステータスは変えられない（test_ticket_status.py）
+        "allowed_statuses": [],
     }
     assert "@example.com" not in response.text
 

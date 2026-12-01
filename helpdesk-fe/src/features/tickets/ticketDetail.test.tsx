@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fetchCurrentUser, type User } from '../../api/auth'
@@ -32,6 +32,7 @@ vi.mock('../../api/tickets', () => ({
   fetchTicketHistories: vi.fn(),
   postTicketComment: vi.fn(),
   updateTicket: vi.fn(),
+  changeTicketStatus: vi.fn(),
 }))
 
 const user: User = {
@@ -52,11 +53,19 @@ const ticket: TicketDetail = {
   requester_name: 'Test.Employee',
   assignee_name: 'Test.Support',
   can_edit: false,
+  allowed_statuses: [],
 }
 
 const detailHeading = () => screen.findByRole('heading', { name: 'チケット詳細' })
 const loginHeading = () => screen.findByRole('heading', { name: 'ログイン' })
 const findTitle = () => screen.findByRole('heading', { name: ticket.title })
+
+/** ステータスの枠の、今のステータス（STEP の番号を除いた文字） */
+const currentStatus = () =>
+  within(screen.getByRole('region', { name: 'ステータス' }))
+    .getAllByRole('button')
+    .find((button) => button.getAttribute('aria-current') === 'step')
+    ?.textContent?.replace(/^STEP \d/, '')
 
 /** 項目名（dt）に対応する値（dd）の文字 */
 const valueOf = (label: string) => {
@@ -86,7 +95,9 @@ describe('チケットの内容（受け入れ要件）', () => {
     // 質問日は日本時間の日付と時刻
     expect(valueOf('質問日')).toBe('2026/03/03 00:30')
     expect(valueOf('公開設定')).toBe('非公開')
-    expect(valueOf('ステータス')).toBe('対応中')
+    expect(currentStatus()).toBe('対応中')
+    // 要件の枠には、ステータスの行を出さない（ステータスの枠に出す）
+    expect(screen.queryByText('ステータス', { selector: 'dt' })).not.toBeInTheDocument()
     expect(valueOf('質問者')).toBe('Test.Employee')
     expect(valueOf('担当者')).toBe('Test.Support')
     expect(screen.getByRole('heading', { name: '詳細' })).toBeInTheDocument()
@@ -117,7 +128,7 @@ describe('チケットの内容（受け入れ要件）', () => {
     renderRoutes('/tickets/7')
     await findTitle()
 
-    expect(valueOf('ステータス')).toBe(label)
+    expect(currentStatus()).toBe(label)
   })
 
   it('公開のチケットは「公開」、担当者がいないときは「未割当」と表示する', async () => {

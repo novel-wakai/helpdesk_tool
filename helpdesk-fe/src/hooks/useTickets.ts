@@ -6,8 +6,10 @@ import {
   fetchTicketHistories,
   fetchTickets,
   postTicketComment,
+  changeTicketStatus,
   updateTicket,
   type TicketDetail,
+  type TicketStatus,
   type TicketHistoryItem,
   type TicketUpdateRequest,
 } from '../api/tickets'
@@ -129,16 +131,17 @@ export const usePostTicketComment = (
 }
 
 /**
- * チケットの要件・詳細を変える（起票した本人だけ）。
- * 成功したら、BE が返した変更後の内容をすぐ詳細に入れ（取り直しを待つ間に、古い内容で編集し直して
+ * チケット詳細を返す変更（要件・詳細の変更、ステータスの変更）の共通の流れ。
+ * 成功したら、BE が返した変更後の内容をすぐ詳細に入れ（取り直しを待つ間に、古い内容で操作し直して
  * 上書きしないため）、一覧と対応履歴を取り直す（変更の記録を表示する）。
- * 権限がない・見つからない・解決済みで断られたときは、詳細を取り直す（「編集」ボタンを消すため）。
- * 失敗しても、自動ではやり直さない。
+ * 権限がない・見つからない・今の状態では変えられない（403・404・409）で断られたときは、詳細を取り直す
+ * （ボタンを今の状態に合わせるため）。失敗しても、自動ではやり直さない。
  *
  * 成功・失敗を知らせる処理（callbacks）は、送っている間に画面を移っても必ず呼ばれるよう、ここに付ける
  */
-export const useUpdateTicket = (
+const useTicketDetailMutation = <TVariables>(
   ticketId: string,
+  mutationFn: (variables: TVariables) => Promise<TicketDetail>,
   callbacks: {
     onSuccess: (ticket: TicketDetail) => void
     onError: (error: unknown) => void
@@ -148,20 +151,19 @@ export const useUpdateTicket = (
   const { data: user } = useCurrentUser()
 
   return useMutation({
-    mutationFn: (body: TicketUpdateRequest) => updateTicket(ticketId, body),
-    // 保存を始めたときのユーザーを覚えておく（保存の間に、別のタブで別のユーザーにログインし直した
+    mutationFn,
+    // 送り始めたときのユーザーを覚えておく（送っている間に、別のタブで別のユーザーにログインし直した
     // とき、前のユーザーのチケットを、新しいユーザーのデータとして残さないため）。
     // ただし、覚えるのは「この画面が知っているユーザー」。別のタブで Cookie が替わり、この画面がまだ
-    // 気づく前（/auth/me を取り直す前）に保存すると、BE は新しいユーザーとして扱う。Cookie はタブの間で
+    // 気づく前（/auth/me を取り直す前）に送ると、BE は新しいユーザーとして扱う。Cookie はタブの間で
     // 共有されるため、画面だけでは防げない（BE が新しいユーザーの権限で確かめるので、権限の問題にはならない）
     onMutate: () => ({ userId: user?.id }),
-    onSuccess: async (ticket, _body, context) => {
+    onSuccess: async (ticket, _variables, context) => {
       const userId = context?.userId
       const currentUser = queryClient.getQueryData<User | null>(currentUserQueryKey)
       if (userId !== undefined && currentUser?.id === userId) {
         const key = ticketDetailQueryKey(userId, ticketId)
-        // 保存の前から動いていた読み直しを止める（あとから届いた古い内容で、保存した内容を
-        // 上書きしないため）
+        // 送る前から動いていた読み直しを止める（あとから届いた古い内容で、変更後の内容を上書きしないため）
         await queryClient.cancelQueries({ queryKey: key })
         // 止めるのを待つ間に、ユーザーが替わっていないか確かめ直す
         if (queryClient.getQueryData<User | null>(currentUserQueryKey)?.id === userId) {
@@ -181,3 +183,31 @@ export const useUpdateTicket = (
     },
   })
 }
+
+/** チケットの要件・詳細を変える（起票した本人だけ。流れは useTicketDetailMutation） */
+export const useUpdateTicket = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (ticket: TicketDetail) => void
+    onError: (error: unknown) => void
+  },
+) =>
+  useTicketDetailMutation(
+    ticketId,
+    (body: TicketUpdateRequest) => updateTicket(ticketId, body),
+    callbacks,
+  )
+
+/** チケットのステータスを変える（担当者と管理者だけ。流れは useTicketDetailMutation） */
+export const useChangeTicketStatus = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (ticket: TicketDetail) => void
+    onError: (error: unknown) => void
+  },
+) =>
+  useTicketDetailMutation(
+    ticketId,
+    (status: TicketStatus) => changeTicketStatus(ticketId, status),
+    callbacks,
+  )
