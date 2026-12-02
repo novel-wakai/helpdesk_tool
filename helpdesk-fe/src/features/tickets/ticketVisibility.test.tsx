@@ -52,6 +52,7 @@ const publicTicket: TicketDetail = {
   allowed_statuses: [],
   can_change_visibility: true,
   can_assign_self: false,
+  can_unassign_self: false,
 }
 
 const privateTicket: TicketDetail = { ...publicTicket, is_public: false }

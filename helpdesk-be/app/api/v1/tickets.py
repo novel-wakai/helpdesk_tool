@@ -29,6 +29,7 @@ from app.services.ticket import (
     StatusChangeForbiddenError,
     StatusTransitionError,
     TicketLockedError,
+    UnassignConflictError,
     add_comment,
     allowed_statuses,
     assign_self,
@@ -36,6 +37,7 @@ from app.services.ticket import (
     can_change_visibility,
     can_create_ticket,
     can_edit_ticket,
+    can_unassign_self,
     change_status,
     change_visibility,
     create_ticket,
@@ -43,6 +45,7 @@ from app.services.ticket import (
     is_ticket_requester,
     list_ticket_histories,
     list_visible_tickets,
+    unassign_self,
     update_ticket,
 )
 
@@ -57,6 +60,8 @@ VISIBILITY_FORBIDDEN_MESSAGE = "公開設定を変更する権限がありませ
 ASSIGN_FORBIDDEN_MESSAGE = "担当者になる権限がありません"
 ASSIGN_OTHERS_FORBIDDEN_MESSAGE = "自分以外を担当者にする権限がありません"
 ASSIGN_CONFLICT_MESSAGE = "すでに担当者が決まっています"
+UNASSIGN_FORBIDDEN_MESSAGE = "担当を解除する権限がありません"
+UNASSIGN_CONFLICT_MESSAGE = "担当を解除できません。担当者かステータスが変わっています"
 # チケットの ID（DB の INT）として取りうる範囲。範囲外は 422 にする
 TICKET_ID_MAX = 2**31 - 1
 # ID は数字だけ（先頭の 0・符号・空白・小数点などは受け付けない）。
@@ -130,6 +135,7 @@ def detail_for(user: User, ticket: Ticket) -> TicketDetail:
         allowed_statuses=allowed_statuses(user, ticket),
         can_change_visibility=can_change_visibility(user, ticket),
         can_assign_self=can_assign_self(user, ticket),
+        can_unassign_self=can_unassign_self(user, ticket),
     )
 
 
@@ -295,15 +301,26 @@ def change_ticket_assignee(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TicketDetail:
-    """担当者を決める。ログインが必要で、今はサポート担当が自分を担当者にするときだけ使える。
+    """担当者を決める・外す。ログインが必要で、今はサポート担当だけが使える。
 
+    assignee_id が自分の ID のとき（担当者になる）：
     - 見られないチケットは 404（チケットがあることを知らせない）
     - サポート担当でないときは 403。自分以外の ID を送ったときも 403
     - 担当者のいない「新規質問」でないとき（ほかの人が先に担当者になったなど）は 409
     担当者を自分にし、ステータスを「担当者割り当て済み」にして、対応履歴に「担当者 XX を担当に
-    割り当てました」（対応者はシステム）と残し、詳細と同じ形で返す。
+    割り当てました」（対応者はシステム）と残す。
+
+    assignee_id が null のとき（担当解除）：
+    - 見られないチケットは 404。サポート担当でないときは 403（管理者も解除できない）
+    - 自分が担当者でない、または担当者割り当て済み・対応中でないときは 409
+    担当者を外し、ステータスを「新規質問」に戻して、対応履歴に「担当者 XX の担当を解除しました」
+    （対応者はシステム）と残す。
+
+    どちらも、詳細と同じ形で返す。
     """
     ticket = get_visible_ticket_or_404(db, current_user, ticket_id)
+    if body.assignee_id is None:
+        return _unassign(db, current_user, ticket)
     if current_user.role != UserRole.SUPPORT:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ASSIGN_FORBIDDEN_MESSAGE)
     if body.assignee_id != current_user.id:
@@ -318,3 +335,19 @@ def change_ticket_assignee(
             status_code=status.HTTP_409_CONFLICT, detail=ASSIGN_CONFLICT_MESSAGE
         ) from None
     return detail_for(current_user, assigned)
+
+
+def _unassign(db: Session, current_user: User, ticket: Ticket) -> TicketDetail:
+    """担当解除（change_ticket_assignee で、assignee_id が null のとき）。"""
+    if current_user.role != UserRole.SUPPORT:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=UNASSIGN_FORBIDDEN_MESSAGE
+        )
+    # 自分が担当者か・解除できるステータスかは、unassign_self が行をロックしてから確かめる
+    try:
+        unassigned = unassign_self(db, current_user, ticket.id)
+    except UnassignConflictError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=UNASSIGN_CONFLICT_MESSAGE
+        ) from None
+    return detail_for(current_user, unassigned)

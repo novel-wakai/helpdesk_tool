@@ -241,3 +241,12 @@ export const useAssignTicketToSelf = (
     (assigneeId: number) => assignTicket(ticketId, assigneeId),
     callbacks,
   )
+
+/** 自分の担当を解除する（そのチケットの担当者だけ。流れは useTicketDetailMutation） */
+export const useUnassignTicketFromSelf = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (ticket: TicketDetail) => void
+    onError: (error: unknown) => void
+  },
+) => useTicketDetailMutation(ticketId, () => assignTicket(ticketId, null), callbacks)

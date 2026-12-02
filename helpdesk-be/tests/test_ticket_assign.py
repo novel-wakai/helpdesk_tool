@@ -337,7 +337,6 @@ def test_detail_can_assign_self_is_false_when_assigned(
     "body",
     [
         pytest.param({}, id="項目なし"),
-        pytest.param({"assignee_id": None}, id="null"),
         pytest.param({"assignee_id": "2"}, id="文字列"),
         pytest.param({"assignee_id": 2.0}, id="小数"),
         pytest.param({"assignee_id": True}, id="真偽値"),

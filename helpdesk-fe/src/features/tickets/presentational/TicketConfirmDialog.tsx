@@ -2,20 +2,32 @@ import { Button, Dialog, Portal, Text } from '@chakra-ui/react'
 
 type Props = {
   open: boolean
+  /** 確認の見出し（例：「チケットを公開しますか？」） */
+  title: string
+  /** 何が起きるかの説明 */
+  description: string
+  /** 確かめて進めるボタンの文字（例：「公開にする」） */
+  confirmLabel: string
+  /** 確かめて進めるボタンの色（既定は teal。取り消しにくい操作は red など） */
+  confirmColorPalette?: 'teal' | 'red'
   /** 閉じたいとき（キャンセル・ダイアログの外のクリック・Esc） */
   onClose: () => void
-  /** 「公開にする」を押したとき */
+  /** 確かめて進めるボタンを押したとき */
   onConfirm: () => void
   /** 閉じたあとにフォーカスを戻す先 */
   finalFocusEl: () => HTMLElement | null
 }
 
 /**
- * 公開にする前の確認。公開にすると、すべての社員が見られるようになり、見られたことは取り消せないため、
- * 公開にするときだけ確かめる（非公開にするときは確かめない）
+ * チケット詳細の操作の前に確かめるダイアログ（公開にする・担当解除）。
+ * 操作の結果、元に戻せないことがあるものだけで使う
  */
-export const TicketVisibilityConfirmDialog = ({
+export const TicketConfirmDialog = ({
   open,
+  title,
+  description,
+  confirmLabel,
+  confirmColorPalette = 'teal',
   onClose,
   onConfirm,
   finalFocusEl,
@@ -37,19 +49,19 @@ export const TicketVisibilityConfirmDialog = ({
       <Dialog.Positioner>
         <Dialog.Content>
           <Dialog.Header>
-            <Dialog.Title>チケットを公開しますか？</Dialog.Title>
+            <Dialog.Title>{title}</Dialog.Title>
           </Dialog.Header>
           <Dialog.Body>
             <Dialog.Description asChild>
-              <Text>公開にすると、すべての社員がこのチケットを見られるようになります。</Text>
+              <Text>{description}</Text>
             </Dialog.Description>
           </Dialog.Body>
           <Dialog.Footer>
             <Button type="button" variant="outline" onClick={onClose}>
               キャンセル
             </Button>
-            <Button type="button" colorPalette="teal" onClick={onConfirm}>
-              公開にする
+            <Button type="button" colorPalette={confirmColorPalette} onClick={onConfirm}>
+              {confirmLabel}
             </Button>
           </Dialog.Footer>
         </Dialog.Content>

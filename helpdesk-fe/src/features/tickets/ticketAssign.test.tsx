@@ -52,6 +52,7 @@ const newTicket: TicketDetail = {
   allowed_statuses: [],
   can_change_visibility: true,
   can_assign_self: true,
+  can_unassign_self: false,
 }
 
 // 自分が担当者になったあと

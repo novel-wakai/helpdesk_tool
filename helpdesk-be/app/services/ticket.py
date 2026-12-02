@@ -15,6 +15,8 @@ ROLES_THAT_CAN_CREATE_TICKETS = frozenset({UserRole.EMPLOYEE})
 # 要件・詳細を変えられないステータス
 # （対応が終わったあとに質問の中身が変わると、やり取りとかみ合わないため）
 STATUSES_LOCKED_FOR_EDIT = frozenset({TicketStatus.RESOLVED, TicketStatus.CLOSED})
+# 担当を解除できるステータス（解決済み・クローズのあとは、担当者を外さない）
+STATUSES_UNASSIGNABLE = frozenset({TicketStatus.ASSIGNED, TicketStatus.IN_PROGRESS})
 
 
 def visible_ticket_condition(user: User) -> ColumnElement[bool]:
@@ -368,6 +370,62 @@ def assign_self(db: Session, user: User, ticket_id: int) -> Ticket:
             # 業務の決まりで、担当者の割り当ては「システム」の対応として残す
             actor_id=None,
             content=f"担当者 {user.display_name} を担当に割り当てました",
+        )
+    )
+    db.commit()
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()
+
+
+def can_unassign_self(user: User, ticket: Ticket) -> bool:
+    """自分の担当を解除できるか。そのチケットの担当者（サポート担当）で、担当者割り当て済み・対応中のとき。
+
+    管理者は、担当者でも解除できない（業務の決まり。担当者になれるのも、サポート担当だけ）。
+    """
+    return (
+        user.role == UserRole.SUPPORT
+        and ticket.assignee_id == user.id
+        and ticket.status in STATUSES_UNASSIGNABLE
+    )
+
+
+class UnassignConflictError(Exception):
+    """自分が担当者でない、または担当を解除できるステータスでない（ほかの人が変えたなど）。"""
+
+
+def unassign_self(db: Session, user: User, ticket_id: int) -> Ticket:
+    """担当者が自分の担当を解除し、ステータスを「新規質問」に戻す。
+
+    サポート担当かどうかは、呼び出し側で確かめる（ロールはあとから変わらないため）。
+    チケットの行をロックしてから、自分が担当者で、担当者割り当て済み・対応中かを確かめる
+    （確かめてから変えるまでの間に、ステータスが変わっても、決まりに合わない解除をしないため）。
+    そうでなければ UnassignConflictError。
+    対応履歴は 1 件だけ残す（対応者はシステム。「担当者 XX の担当を解除しました」）。
+    """
+    ticket = db.scalars(
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if ticket.assignee_id != user.id or ticket.status not in STATUSES_UNASSIGNABLE:
+        # 行のロックを外す（何も変えていないため、commit しても DB は変わらない）
+        db.commit()
+        raise UnassignConflictError
+    ticket.assignee_id = None
+    ticket.status = TicketStatus.NEW
+    db.add(
+        TicketHistory(
+            ticket_id=ticket.id,
+            kind=TicketHistoryKind.UNASSIGNED,
+            # 業務の決まりで、担当解除は「システム」の対応として残す
+            actor_id=None,
+            content=f"担当者 {user.display_name} の担当を解除しました",
         )
     )
     db.commit()

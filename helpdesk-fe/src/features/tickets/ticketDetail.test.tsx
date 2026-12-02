@@ -56,6 +56,7 @@ const ticket: TicketDetail = {
   allowed_statuses: [],
   can_change_visibility: false,
   can_assign_self: false,
+  can_unassign_self: false,
 }
 
 const detailHeading = () => screen.findByRole('heading', { name: 'チケット詳細' })
