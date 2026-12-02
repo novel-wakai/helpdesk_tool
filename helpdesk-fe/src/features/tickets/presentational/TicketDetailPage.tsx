@@ -5,6 +5,7 @@ import {
   Button,
   Grid,
   Heading,
+  HStack,
   Link,
   Spinner,
   Stack,
@@ -27,6 +28,13 @@ export const TICKET_DETAIL_LOADING_MESSAGE = '読み込み中'
 export const TICKET_DETAIL_ERROR_MESSAGE = 'チケットを読み込めませんでした'
 
 const TITLE_LABEL_ID = 'ticket-detail-title-label'
+/** 要件の見出しと「編集」ボタン（編集のダイアログを閉じたあとに、フォーカスを戻す先） */
+export const TICKET_TITLE_HEADING_ID = 'ticket-detail-title'
+export const TICKET_EDIT_BUTTON_ID = 'ticket-detail-edit'
+/** 「見つかりません」・エラーの知らせ（編集できなくなって閉じたあとに、フォーカスを移す先） */
+export const TICKET_DETAIL_MESSAGE_ID = 'ticket-detail-message'
+/** 画面の見出し「チケット詳細」（いつも画面にある。フォーカスを戻す先が、ほかにないとき） */
+export const TICKET_PAGE_HEADING_ID = 'ticket-detail-page-heading'
 
 type Props = {
   /**
@@ -39,6 +47,10 @@ type Props = {
   isRetrying: boolean
   /** 読み込みに失敗した回数。失敗のたびにエラーの表示を作り直し、読み上げソフトに読み直させる */
   errorCount: number
+  /** チケットの内容の下に表示するもの（質疑応答・対応履歴）。読み込めたときだけ表示する */
+  afterContent?: ReactNode
+  /** 「編集」ボタンを押したとき。チケットを変えられる（can_edit）ときだけボタンを出す */
+  onEdit?: () => void
 }
 
 /** 項目名と値の 1 組 */
@@ -53,17 +65,41 @@ const Item = ({ label, children }: { label: string; children: ReactNode }) => (
   </>
 )
 
-const TicketContent = ({ ticket }: { ticket: TicketDetail }) => (
+const TicketContent = ({ ticket, onEdit }: { ticket: TicketDetail; onEdit?: () => void }) => (
   <Stack gap="6" bg="white" borderWidth="1px" rounded="md" p="6">
-    <Stack gap="1">
-      <Text id={TITLE_LABEL_ID} color="fg.muted" fontSize="sm">
-        要件
-      </Text>
-      {/* 見出しで移動したときも、何の項目か分かるように、「要件」を説明として結び付ける */}
-      <Heading as="h2" size="xl" wordBreak="break-word" aria-describedby={TITLE_LABEL_ID}>
-        {ticket.title}
-      </Heading>
-    </Stack>
+    <HStack align="start" justify="space-between" gap="4">
+      <Stack gap="1" minW="0">
+        <Text id={TITLE_LABEL_ID} color="fg.muted" fontSize="sm">
+          要件
+        </Text>
+        {/* 見出しで移動したときも、何の項目か分かるように、「要件」を説明として結び付ける */}
+        {/* tabIndex={-1}：編集できなくなってダイアログを閉じたとき、ここにフォーカスを戻せるように */}
+        <Heading
+          as="h2"
+          id={TICKET_TITLE_HEADING_ID}
+          tabIndex={-1}
+          size="xl"
+          wordBreak="break-word"
+          aria-describedby={TITLE_LABEL_ID}
+        >
+          {ticket.title}
+        </Heading>
+      </Stack>
+      {/* 変えられるか（起票した本人で、解決済み・クローズでない）は BE が決める。BE でも必ず確かめる */}
+      {ticket.can_edit && onEdit !== undefined && (
+        // 読み上げでは、何を編集するのか分かる名前にする（音声で操作する人のため、見えている「編集」から始める）
+        <Button
+          id={TICKET_EDIT_BUTTON_ID}
+          size="sm"
+          variant="outline"
+          flexShrink={0}
+          onClick={onEdit}
+          aria-label="編集（要件と詳細）"
+        >
+          編集
+        </Button>
+      )}
+    </HStack>
     <Grid as="dl" templateColumns="max-content 1fr" columnGap="8" rowGap="3" alignItems="center">
       <Item label="質問日">{formatQuestionDateTime(ticket.created_at)}</Item>
       <Item label="公開設定">
@@ -95,7 +131,15 @@ const TicketContent = ({ ticket }: { ticket: TicketDetail }) => (
   </Stack>
 )
 
-const TicketDetailBody = ({ state, ticket, onRetry, isRetrying, errorCount }: Props) => {
+const TicketDetailBody = ({
+  state,
+  ticket,
+  onRetry,
+  isRetrying,
+  errorCount,
+  afterContent,
+  onEdit,
+}: Props) => {
   if (state === 'loading') {
     return (
       // 見た目だけの表示。読み上げは下の role="status" で行う（2 回読まれないように隠す）
@@ -108,7 +152,7 @@ const TicketDetailBody = ({ state, ticket, onRetry, isRetrying, errorCount }: Pr
   if (state === 'notFound') {
     return (
       <Stack align="start" gap="3">
-        <Text role="alert" color="red.700">
+        <Text id={TICKET_DETAIL_MESSAGE_ID} tabIndex={-1} role="alert" color="red.700">
           {TICKET_NOT_FOUND_MESSAGE}
         </Text>
         <Link asChild color="teal.700" textDecoration="underline">
@@ -121,7 +165,13 @@ const TicketDetailBody = ({ state, ticket, onRetry, isRetrying, errorCount }: Pr
     // 前に読み込めた内容は出さない（古いデータを、今の内容のように見せないため）
     return (
       <Stack align="start" gap="3">
-        <Text key={errorCount} role="alert" color="red.700">
+        <Text
+          key={errorCount}
+          id={TICKET_DETAIL_MESSAGE_ID}
+          tabIndex={-1}
+          role="alert"
+          color="red.700"
+        >
           {TICKET_DETAIL_ERROR_MESSAGE}
         </Text>
         {/* 読み直しの間もボタンを押せなくはしない（disabled にすると、キーボードのフォーカスが外れるため） */}
@@ -138,7 +188,12 @@ const TicketDetailBody = ({ state, ticket, onRetry, isRetrying, errorCount }: Pr
       </Stack>
     )
   }
-  return <TicketContent ticket={ticket} />
+  return (
+    <Stack gap="6">
+      <TicketContent ticket={ticket} onEdit={onEdit} />
+      {afterContent}
+    </Stack>
+  )
 }
 
 /**
@@ -171,7 +226,7 @@ export const TicketDetailPage = (props: Props) => (
           </Breadcrumb.Item>
         </Breadcrumb.List>
       </Breadcrumb.Root>
-      <Heading as="h1" size="2xl">
+      <Heading as="h1" size="2xl" id={TICKET_PAGE_HEADING_ID} tabIndex={-1}>
         チケット詳細
       </Heading>
     </Box>

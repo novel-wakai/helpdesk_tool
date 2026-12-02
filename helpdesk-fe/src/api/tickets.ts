@@ -42,9 +42,14 @@ export const createTicket = async (body: TicketCreateRequest): Promise<TicketLis
   return data
 }
 
-/** チケット詳細（一覧の項目に、詳細の本文を加えたもの） */
+/** チケット詳細（一覧の項目に、詳細の本文と、変えられるかどうかを加えたもの） */
 export type TicketDetail = TicketListItem & {
   detail: string
+  /**
+   * ログイン中のユーザーが、要件・詳細を変えられるか（起票した本人で、解決済み・クローズでないとき）。
+   * 決まりは BE が持ち、画面はこれを見て「編集」ボタンを出すだけ
+   */
+  can_edit: boolean
 }
 
 /**
@@ -53,5 +58,79 @@ export type TicketDetail = TicketListItem & {
  */
 export const fetchTicket = async (ticketId: string): Promise<TicketDetail> => {
   const { data } = await apiClient.get<TicketDetail>(`/tickets/${encodeURIComponent(ticketId)}`)
+  return data
+}
+
+/**
+ * 対応履歴の種類（comment：質疑応答、ticket_updated：起票者が要件・詳細を変更した）。
+ * ステータス変更などは、あとで足す
+ */
+export type TicketHistoryKind = 'comment' | 'ticket_updated'
+
+/** 対応履歴の 1 件（BE の GET /tickets/{ID}/histories が返す項目） */
+export type TicketHistoryItem = {
+  id: number
+  kind: TicketHistoryKind
+  /** 対応日時。UTC（例：2026-03-02T06:30:00.123456Z） */
+  created_at: string
+  /** 対応者の表示名。システムが残したものは null */
+  actor_name: string | null
+  content: string
+  /** 返信先の質疑応答の ID。返信でなければ null（返信は 1 段だけ） */
+  parent_id: number | null
+}
+
+type TicketHistoryListResponse = {
+  items: TicketHistoryItem[]
+}
+
+/**
+ * チケットの対応履歴を、対応日時の新しい順に取得する。
+ * 見られないチケットは、チケット詳細と同じく 404 になる。
+ */
+export const fetchTicketHistories = async (ticketId: string): Promise<TicketHistoryItem[]> => {
+  const { data } = await apiClient.get<TicketHistoryListResponse>(
+    `/tickets/${encodeURIComponent(ticketId)}/histories`,
+  )
+  return data.items
+}
+
+/** 質疑応答を送るときに送る項目（送った人・日時は BE が決める） */
+export type TicketCommentRequest = {
+  content: string
+  /** 返信するときの、返信先の質疑応答（返信でない元のコメント）の ID */
+  parent_id?: number
+}
+
+/** 質疑応答（質問・返信）を送る。対応履歴に残った 1 件を返す */
+export const postTicketComment = async (
+  ticketId: string,
+  body: TicketCommentRequest,
+): Promise<TicketHistoryItem> => {
+  const { data } = await apiClient.post<TicketHistoryItem>(
+    `/tickets/${encodeURIComponent(ticketId)}/comments`,
+    body,
+  )
+  return data
+}
+
+/** チケットを変えるときに送る項目（要件と詳細。どちらも送る） */
+export type TicketUpdateRequest = {
+  title: string
+  detail: string
+}
+
+/**
+ * チケットの要件・詳細を変える（起票した本人だけ。解決済み・クローズは 409）。
+ * 変えたあとのチケット詳細を返す
+ */
+export const updateTicket = async (
+  ticketId: string,
+  body: TicketUpdateRequest,
+): Promise<TicketDetail> => {
+  const { data } = await apiClient.patch<TicketDetail>(
+    `/tickets/${encodeURIComponent(ticketId)}`,
+    body,
+  )
   return data
 }

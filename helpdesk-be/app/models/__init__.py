@@ -2,6 +2,7 @@
 # （alembic と pytest がテーブルを見つけられるように）
 from app.models.login_attempt import LoginAttempt
 from app.models.ticket import Ticket
+from app.models.ticket_history import TicketHistory
 from app.models.user import User
 
-__all__ = ["LoginAttempt", "Ticket", "User"]
+__all__ = ["LoginAttempt", "Ticket", "TicketHistory", "User"]

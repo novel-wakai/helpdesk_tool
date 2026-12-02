@@ -60,7 +60,7 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origins,
         allow_credentials=True,
         # 画面から使うメソッドとヘッダーだけを許可する（必要になったら追加する）
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PATCH"],
         allow_headers=["Content-Type"],
     )
     app.middleware("http")(add_security_headers)

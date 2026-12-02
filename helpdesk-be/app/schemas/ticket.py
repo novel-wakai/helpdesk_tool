@@ -2,10 +2,28 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    field_serializer,
+    field_validator,
+)
 
+from app.domain.ticket_history_kind import TicketHistoryKind
 from app.domain.ticket_status import TicketStatus
 from app.models.ticket import TICKET_DETAIL_MAX_LENGTH, TICKET_TITLE_MAX_LENGTH, Ticket
+from app.models.ticket_history import TICKET_COMMENT_MAX_LENGTH, TicketHistory
+
+
+def to_utc_iso(value: datetime) -> str:
+    """DB の日時（UTC で保存し、タイムゾーンを持たない）を、UTC であることを明示した形にする。
+
+    秒未満がちょうど 0 のときも、桁数をそろえる（いつも同じ形で返す）。
+    """
+    return value.replace(tzinfo=UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 class TicketListItem(BaseModel):
@@ -26,10 +44,7 @@ class TicketListItem(BaseModel):
 
     @field_serializer("created_at")
     def serialize_created_at(self, value: datetime) -> str:
-        # DB の日時はタイムゾーンを持たない（UTC で保存している）ため、
-        # UTC であることを明示して返す。
-        # 秒未満がちょうど 0 のときも、桁数をそろえる（いつも同じ形で返す）
-        return value.replace(tzinfo=UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        return to_utc_iso(value)
 
     @classmethod
     def from_ticket(cls, ticket: Ticket) -> "TicketListItem":
@@ -45,20 +60,24 @@ class TicketListItem(BaseModel):
 
 
 class TicketDetail(TicketListItem):
-    """チケット詳細の画面に表示する項目。一覧の項目に、詳細の本文を加える。
+    """チケット詳細の画面に表示する項目。一覧の項目に、詳細の本文と、変えられるかどうかを加える。
 
     返す項目は、ここと TicketListItem に書いたものだけ（表の列を増やしても、勝手には返さない）。
     質問者・担当者は表示名だけを返す（メールアドレスは含めない）。
     """
 
     detail: str
+    # ログイン中のユーザーが、要件・詳細を変えられるか（画面の「編集」ボタンを出すかどうか）。
+    # 決まりは BE（app/services/ticket.py の can_edit_ticket）にまとめ、画面では判断しない
+    can_edit: bool
 
     @classmethod
-    def from_ticket(cls, ticket: Ticket) -> "TicketDetail":
+    def from_ticket(cls, ticket: Ticket, *, can_edit: bool) -> "TicketDetail":
         item = TicketListItem.from_ticket(ticket)
         return cls(
             **{name: getattr(item, name) for name in TicketListItem.model_fields},
             detail=ticket.detail,
+            can_edit=can_edit,
         )
 
 
@@ -78,8 +97,8 @@ _FORBIDDEN_CATEGORIES = frozenset({"Cc", "Zl", "Zp", "Cs"})
 _BIDI_CONTROLS = frozenset(
     chr(code) for code in [*range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x200E, 0x200F, 0x061C]
 )
-# 詳細でだけ使ってよい制御文字（改行とタブ）
-_DETAIL_ALLOWED_CONTROLS = frozenset({"\n", "\r", "\t"})
+# 複数行の欄（詳細・質疑応答）でだけ使ってよい制御文字（改行とタブ）
+_MULTILINE_ALLOWED_CONTROLS = frozenset({"\n", "\r", "\t"})
 # 前後から取り除く空白。Python の空白に、BOM（U+FEFF）を加える
 # （画面の JavaScript の trim と同じにする）
 _EDGE_SPACES = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
@@ -106,10 +125,24 @@ def _has_visible_char(value: str) -> bool:
     )
 
 
-class TicketCreateRequest(BaseModel):
-    """チケットを作るときに受け取る項目。
+def _check_multiline_text(value: str, label: str, max_length: int) -> str:
+    """複数行の欄（詳細・質疑応答）を確かめる。改行とタブは使え、そのまま残す（前後の空白も取り除かない）。
 
-    ステータス・質問者・担当者は受け取らない（BE で決める）。知らない項目は 422 にする。
+    空白と幅のない文字だけの入力は断る。
+    """
+    if _has_forbidden_char(value, _MULTILINE_ALLOWED_CONTROLS):
+        raise ValueError(f"{label}に使えない文字が含まれています")
+    if not _has_visible_char(value):
+        raise ValueError(f"{label}を入力してください")
+    if len(value) > max_length:
+        raise ValueError(f"{label}は {max_length} 文字以内で入力してください")
+    return value
+
+
+class _TicketTextRequest(BaseModel):
+    """要件と詳細を受け取る項目（チケットを作るときと、変えるときで同じ決まり）。
+
+    知らない項目は 422 にする。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -118,8 +151,6 @@ class TicketCreateRequest(BaseModel):
     title: str = Field(max_length=_RAW_MAX_LENGTH)
     # 詳細。改行はそのまま残す。1〜1000 文字（空白だけは不可）
     detail: str = Field(max_length=_RAW_MAX_LENGTH)
-    # 公開設定。true / false だけを受け付ける（"true" や 1 などは 422）
-    is_public: StrictBool
 
     @field_validator("title")
     @classmethod
@@ -137,10 +168,78 @@ class TicketCreateRequest(BaseModel):
     @field_validator("detail")
     @classmethod
     def check_detail(cls, value: str) -> str:
-        if _has_forbidden_char(value, _DETAIL_ALLOWED_CONTROLS):
-            raise ValueError("詳細に使えない文字が含まれています")
-        if not _has_visible_char(value):
-            raise ValueError("詳細を入力してください")
-        if len(value) > TICKET_DETAIL_MAX_LENGTH:
-            raise ValueError(f"詳細は {TICKET_DETAIL_MAX_LENGTH} 文字以内で入力してください")
-        return value
+        return _check_multiline_text(value, "詳細", TICKET_DETAIL_MAX_LENGTH)
+
+
+class TicketCreateRequest(_TicketTextRequest):
+    """チケットを作るときに受け取る項目。
+
+    ステータス・質問者・担当者は受け取らない（BE で決める）。知らない項目は 422 にする。
+    """
+
+    # 公開設定。true / false だけを受け付ける（"true" や 1 などは 422）
+    is_public: StrictBool
+
+
+class TicketUpdateRequest(_TicketTextRequest):
+    """起票者がチケットを変えるときに受け取る項目（要件と詳細。どちらも必須）。
+
+    公開設定・ステータスなどは、ここでは変えない（受け取ったら、知らない項目として 422 にする）。
+    """
+
+
+class TicketCommentRequest(BaseModel):
+    """質疑応答（質問・返信）を送るときに受け取る項目。
+
+    送った人・日時は BE で決める。知らない項目は 422 にする。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 送る内容。改行はそのまま残す。1〜1000 文字（空白だけは不可）
+    content: str = Field(max_length=_RAW_MAX_LENGTH)
+    # 返信するときの、返信先の質疑応答（元のコメント）の ID。返信でなければ省略か null。
+    # 整数だけを受け付ける（"1" や 1.0 は 422）
+    parent_id: StrictInt | None = Field(default=None, ge=1, le=2**31 - 1)
+
+    @field_validator("content")
+    @classmethod
+    def check_content(cls, value: str) -> str:
+        return _check_multiline_text(value, "質疑応答", TICKET_COMMENT_MAX_LENGTH)
+
+
+class TicketHistoryItem(BaseModel):
+    """対応履歴の 1 件。
+
+    対応者は表示名だけを返す（メールアドレスは含めない）。システムが残したものは null。
+    """
+
+    id: int
+    kind: TicketHistoryKind
+    # 対応日時。UTC で返し、画面で日本時間に変える
+    created_at: datetime
+    actor_name: str | None
+    content: str
+    # 返信先の質疑応答の ID。返信でなければ null（まとまりは画面で組み立てる）
+    parent_id: int | None
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        return to_utc_iso(value)
+
+    @classmethod
+    def from_history(cls, history: TicketHistory) -> "TicketHistoryItem":
+        return cls(
+            id=history.id,
+            kind=history.kind,
+            created_at=history.created_at,
+            actor_name=history.actor.display_name if history.actor else None,
+            content=history.content,
+            parent_id=history.parent_id,
+        )
+
+
+class TicketHistoryListResponse(BaseModel):
+    """対応履歴の一覧。あとから項目を足せるよう、配列をそのまま返さずに包む。"""
+
+    items: list[TicketHistoryItem]

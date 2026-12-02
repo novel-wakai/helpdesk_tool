@@ -1,13 +1,23 @@
 import { describe, expect, it } from 'vitest'
 
+import { isUnrecoverableUpdateError } from '../../api/ticketErrors'
 import { httpError, networkError } from '../../test/axiosError'
 import {
   countChars,
   EMPTY_TICKET_FORM,
+  ticketCommentErrorReason,
+  ticketCommentSentMessage,
   ticketCreatedMessage,
   ticketCreateErrorReason,
+  ticketUpdatedMessage,
+  ticketUpdateErrorReason,
   toCreateRequest,
+  toUpdateRequest,
+  validateComment,
+  validateReply,
+  ticketReplySentMessage,
   validateTicketForm,
+  validateTicketText,
   type TicketFormValues,
 } from './ticketForm'
 
@@ -127,5 +137,126 @@ describe('知らせる文言', () => {
 
   it('401（ログインが切れた）は知らせない（ログイン画面に移るため）', () => {
     expect(ticketCreateErrorReason(httpError(401))).toBeNull()
+  })
+})
+
+describe('質疑応答', () => {
+  it.each([
+    ['空', '', '質疑応答を入力してください'],
+    ['空白と改行だけ', ' \n\t　', '質疑応答を入力してください'],
+    ['幅のない文字と改行だけ', '\u200b\n\ufeff', '質疑応答を入力してください'],
+    ['1001 文字', 'あ'.repeat(1001), '質疑応答は 1000 文字以内で入力してください'],
+    ['制御文字を含む', '制御\u0000文字', '質疑応答に使えない文字が含まれています'],
+    ['NEL を含む', 'C1\u0085文字', '質疑応答に使えない文字が含まれています'],
+    ['行区切りを含む', '行\u2028区切り', '質疑応答に使えない文字が含まれています'],
+    ['右から左への上書きを含む', '逆\u202e向き', '質疑応答に使えない文字が含まれています'],
+    ['RLM を含む', '目印\u200f', '質疑応答に使えない文字が含まれています'],
+    ['対になっていないサロゲートを含む', 'a\ud800b', '質疑応答に使えない文字が含まれています'],
+  ])('%sときは誤り', (_, content, message) => {
+    expect(validateComment(content)).toBe(message)
+  })
+
+  it.each([
+    ['1000 文字', 'あ'.repeat(1000)],
+    ['絵文字 1000 文字', '😀'.repeat(1000)],
+    ['改行とタブを含む', '1 行目\r\n2 行目\tタブ'],
+  ])('%sなら正しい', (_, content) => {
+    expect(validateComment(content)).toBeUndefined()
+  })
+
+  it('送れたときは、チケットの ID が分かる形で知らせる', () => {
+    expect(ticketCommentSentMessage('1234')).toBe('ID:1234 質疑応答を送信しました')
+  })
+
+  it.each([
+    ['接続できない', networkError(), 'サーバーに接続できませんでした'],
+    ['403', httpError(403), '質疑応答を送信する権限がありません'],
+    ['404', httpError(404), 'チケットが見つかりません'],
+    ['422', httpError(422), '入力内容に誤りがあります'],
+    ['500', httpError(500), 'サーバーでエラーが起きました'],
+    ['Axios 以外のエラー', new Error('boom'), 'エラーが起きました'],
+  ])('送れなかったとき（%s）は、原因が分かる言葉にする', (_, error, expected) => {
+    const reason = ticketCommentErrorReason(error)
+    expect(reason).toContain(expected)
+    expect(reason).not.toMatch(/status code|Network Error|boom/)
+  })
+
+  it('401 は知らせない（ログイン画面に移るため）', () => {
+    expect(ticketCommentErrorReason(httpError(401))).toBeNull()
+  })
+
+  it('チケットの登録では、404 も「サーバーでエラー」として扱う（今までどおり）', () => {
+    expect(ticketCreateErrorReason(httpError(404))).toContain('サーバーでエラーが起きました')
+  })
+})
+
+describe('チケットの変更', () => {
+  it('要件と詳細は、登録と同じ決まりで確かめる（公開設定は確かめない）', () => {
+    expect(validateTicketText({ title: '要件', detail: '詳細' })).toEqual({})
+    expect(validateTicketText({ title: ' ', detail: 'あ'.repeat(1001) })).toEqual({
+      title: '要件を入力してください',
+      detail: '詳細は 1000 文字以内で入力してください',
+    })
+    expect(validateTicketText({ title: '改行\nあり', detail: '詳細' }).title).toBe(
+      '要件に改行や使えない文字が含まれています',
+    )
+  })
+
+  it('要件の前後の空白を取り除き、詳細はそのまま送る', () => {
+    expect(toUpdateRequest({ title: '  要件 ', detail: ' 詳細\n' })).toEqual({
+      title: '要件',
+      detail: ' 詳細\n',
+    })
+  })
+
+  it('変えられたときは、チケットの ID が分かる形で知らせる', () => {
+    expect(ticketUpdatedMessage('1234')).toBe('ID:1234 チケットを更新しました')
+  })
+
+  it.each([
+    ['接続できない', networkError(), 'サーバーに接続できませんでした'],
+    ['403', httpError(403), 'チケットを変更する権限がありません'],
+    ['404', httpError(404), 'チケットが見つかりません'],
+    ['409', httpError(409), '解決済み・クローズのチケットは変更できません'],
+    ['422', httpError(422), '入力内容に誤りがあります'],
+    ['500', httpError(500), 'サーバーでエラーが起きました'],
+  ])('変えられなかったとき（%s）は、原因が分かる言葉にする', (_, error, expected) => {
+    expect(ticketUpdateErrorReason(error)).toContain(expected)
+  })
+
+  it('401 は知らせない', () => {
+    expect(ticketUpdateErrorReason(httpError(401))).toBeNull()
+  })
+
+  it.each([
+    [403, true],
+    [404, true],
+    [409, true],
+    [422, false],
+    [500, false],
+  ])('%i は、もう一度保存しても直らないものか：%s', (status, expected) => {
+    expect(isUnrecoverableUpdateError(httpError(status))).toBe(expected)
+  })
+
+  it('接続できないときは、もう一度保存すれば直るかもしれない', () => {
+    expect(isUnrecoverableUpdateError(networkError())).toBe(false)
+  })
+
+  it('ほかの操作では、409 を「サーバーでエラー」として扱う（今までどおり）', () => {
+    expect(ticketCommentErrorReason(httpError(409))).toContain('サーバーでエラーが起きました')
+  })
+})
+
+describe('返信', () => {
+  it('決まりは質疑応答と同じで、言葉だけ「返信」にする', () => {
+    expect(validateReply('返信')).toBeUndefined()
+    expect(validateReply(' \n')).toBe('返信を入力してください')
+    expect(validateReply('あ'.repeat(1001))).toBe('返信は 1000 文字以内で入力してください')
+    expect(validateReply('あ'.repeat(1000))).toBeUndefined()
+    expect(validateReply('制御\u0000')).toBe('返信に使えない文字が含まれています')
+  })
+
+  it('送れたときは、チケットの ID が分かる形で知らせる', () => {
+    expect(ticketReplySentMessage('1234')).toBe('ID:1234 返信を送信しました')
   })
 })

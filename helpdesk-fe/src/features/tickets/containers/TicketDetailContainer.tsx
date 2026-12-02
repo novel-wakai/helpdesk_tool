@@ -1,16 +1,324 @@
 import { isAxiosError } from 'axios'
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 
-import { useTicketDetail } from '../../../hooks/useTickets'
-import { TicketDetailPage } from '../presentational/TicketDetailPage'
-import { isValidTicketId } from '../ticketDisplay'
+import { isUnrecoverableUpdateError } from '../../../api/ticketErrors'
 
-export const TicketDetailContainer = () => {
-  const { ticketId } = useParams()
+import { toaster } from '../../../components/toaster'
+import {
+  usePostTicketComment,
+  useTicketDetail,
+  useTicketHistories,
+  useUpdateTicket,
+} from '../../../hooks/useTickets'
+import { TicketCommentForm } from '../presentational/TicketCommentForm'
+import {
+  TICKET_DETAIL_MESSAGE_ID,
+  TICKET_EDIT_BUTTON_ID,
+  TICKET_PAGE_HEADING_ID,
+  TICKET_TITLE_HEADING_ID,
+  TicketDetailPage,
+} from '../presentational/TicketDetailPage'
+import { TicketEditDialog } from '../presentational/TicketEditDialog'
+import { TicketHistoryList, type ReplyState } from '../presentational/TicketHistoryList'
+import { isValidTicketId, replyButtonId } from '../ticketDisplay'
+import {
+  TICKET_COMMENT_FAILED_TITLE,
+  TICKET_REPLY_FAILED_TITLE,
+  TICKET_UPDATE_FAILED_TITLE,
+  ticketCommentErrorReason,
+  ticketCommentSentMessage,
+  ticketReplySentMessage,
+  ticketUpdatedMessage,
+  ticketUpdateErrorReason,
+  toUpdateRequest,
+  type TicketTextValues,
+} from '../ticketForm'
+
+/** 対応履歴（チケットを読み込めたときに、質疑応答の入力欄の下に表示する） */
+const TicketHistorySection = ({ ticketId, reply }: { ticketId: string; reply: ReplyState }) => {
+  const histories = useTicketHistories(ticketId)
+  // 「再読み込み」を押して、読み直している間か（詳細と同じく、エラーの表示のまま待つ）
+  const [isRetryRequested, setIsRetryRequested] = useState(false)
+  const isRetryingAfterError = isRetryRequested && histories.isPending && histories.isFetching
+  const historyState =
+    histories.isError || isRetryingAfterError
+      ? 'error'
+      : histories.isPending
+        ? 'loading'
+        : 'success'
+
+  return (
+    <TicketHistoryList
+      state={historyState}
+      histories={histories.data ?? []}
+      onRetry={() => {
+        setIsRetryRequested(true)
+        void histories.refetch().finally(() => setIsRetryRequested(false))
+      }}
+      isRetrying={histories.isFetching && historyState === 'error'}
+      errorCount={histories.errorUpdateCount}
+      reply={reply}
+    />
+  )
+}
+
+/**
+ * 質疑応答への返信（入力欄の開け閉め・入力中の内容・送信）。質疑応答と同じく、この画面で持つ
+ * （チケットや対応履歴の読み直しに失敗して欄が一時的に消えても、入力した内容をなくさないため）。
+ * 同時に開ける入力欄は 1 つだけ
+ */
+const useReplyDraft = (ticketId: string): ReplyState => {
+  const [targetId, setTargetId] = useState<number | null>(null)
+  const [content, setContent] = useState('')
+  const [isSending, setIsSending] = useState(false)
+  // 入力欄にフォーカスを移すか（「返信」ボタンを押したときだけ）
+  const [shouldFocus, setShouldFocus] = useState(false)
+  const onFocused = useCallback(() => setShouldFocus(false), [])
+  // 入力欄を閉じたあとに、フォーカスを戻す「返信」ボタン（押したボタン）
+  const openerIdRef = useRef<number | null>(null)
+  const post = usePostTicketComment(ticketId, {
+    // 送れたかどうかは、送っている間に画面を移っても知らせる（usePostTicketComment）
+    onSuccess: (history) => {
+      toaster.create({
+        id: `ticket-reply-sent-${history.id}`,
+        type: 'success',
+        title: ticketReplySentMessage(ticketId),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketCommentErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_REPLY_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  const close = () => {
+    setTargetId(null)
+    setContent('')
+    const openerId = openerIdRef.current
+    if (openerId !== null) {
+      document.getElementById(replyButtonId(openerId))?.focus()
+    }
+  }
+
+  return {
+    targetId,
+    content,
+    onChange: setContent,
+    isSubmitting: isSending,
+    shouldFocus,
+    onFocused,
+    onOpen: (rootId, openerId) => {
+      // 送信中は、ほかの入力欄に切り替えない（送っている内容が分からなくならないように）
+      if (isSending) {
+        return
+      }
+      openerIdRef.current = openerId
+      // 同じコメントへの入力欄が開いているときも、入力欄に移る
+      setShouldFocus(true)
+      if (rootId !== targetId) {
+        // ほかのコメントへの入力欄に切り替える（同時に開けるのは 1 つだけ。入力中の内容は捨てる）
+        setTargetId(rootId)
+        setContent('')
+      }
+    },
+    onCancel: close,
+    onSubmit: (value) => {
+      if (targetId === null) {
+        return
+      }
+      setIsSending(true)
+      post.mutate(
+        { content: value, parentId: targetId },
+        {
+          // 送れたら閉じる。送れなかったら、開いたまま入力を残す（書き直さなくて済むように）
+          onSuccess: close,
+          onSettled: () => setIsSending(false),
+        },
+      )
+    },
+  }
+}
+
+/**
+ * 質疑応答の入力と送信。入力中の内容と送信中の状態は、入力欄の外（この画面）で持つ。
+ * チケットの読み直しに失敗すると、入力欄はいったん消える（前に読み込めた内容を出さないため）が、
+ * 読み込めて入力欄が戻ったときに、入力した内容と送信中の状態を残しておくため
+ */
+const useCommentDraft = (ticketId: string) => {
+  const [content, setContent] = useState('')
+  // 送信中か。ライブラリ（TanStack Query）が知らせる時機に頼らず、送信を受け付けた時点で自分で持つ
+  const [isSending, setIsSending] = useState(false)
+  const postComment = usePostTicketComment(ticketId, {
+    // 送れたかどうかは、送っている間に画面を移っても知らせる（usePostTicketComment）
+    onSuccess: (history) => {
+      toaster.create({
+        // 続けて送っても、それぞれ知らせる（送った 1 件ごとに別のトーストにする）
+        id: `ticket-comment-sent-${history.id}`,
+        type: 'success',
+        title: ticketCommentSentMessage(ticketId),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketCommentErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_COMMENT_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  const submit = (value: string, onSent: () => void) => {
+    setIsSending(true)
+    postComment.mutate(
+      { content: value },
+      {
+        onSuccess: () => {
+          setContent('')
+          onSent()
+        },
+        onSettled: () => setIsSending(false),
+      },
+    )
+  }
+
+  return { content, setContent, isSending, submit }
+}
+
+/**
+ * チケットの編集（ダイアログの開け閉めと保存）。
+ * ダイアログは、チケットの読み直しに失敗しても消さない（入力した内容をなくさないため）
+ */
+const useTicketEdit = (
+  ticketId: string,
+  page: {
+    state: 'loading' | 'notFound' | 'error' | 'success'
+    dataUpdatedAt: number
+    errorUpdateCount: number
+  },
+) => {
+  const [isOpen, setIsOpen] = useState(false)
+  const [openCount, setOpenCount] = useState(0)
+  // 保存中か。ライブラリが知らせる時機に頼らず、保存を受け付けた時点で自分で持つ
+  const [isSaving, setIsSaving] = useState(false)
+  const update = useUpdateTicket(ticketId, {
+    // 変えられたかどうかは、保存している間に画面を移っても知らせる（useUpdateTicket）
+    onSuccess: (ticket) => {
+      toaster.create({
+        id: `ticket-updated-${ticket.id}-${Date.now()}`,
+        type: 'success',
+        title: ticketUpdatedMessage(ticketId),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketUpdateErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_UPDATE_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  // 編集できなくなって閉じたか。そのときは「編集」ボタンが消えるため、フォーカスを要件の見出しに戻す
+  // （消えたボタンに戻すと、フォーカスの位置が分からなくなるため）。次に開くまで持つ
+  // （ダイアログは、閉じてから少しあとでフォーカスを戻すため）
+  const lostEditRef = useRef(false)
+  // 編集できなくなって閉じたあと、読み直しを待っている間は、閉じたときの詳細のデータの更新時刻
+  // （待っていなければ null）
+  const awaitingRefetchSinceRef = useRef<number | null>(null)
+
+  const open = () => {
+    lostEditRef.current = false
+    awaitingRefetchSinceRef.current = null
+    setOpenCount((count) => count + 1)
+    setIsOpen(true)
+  }
+
+  // 編集できなくなって閉じたあと、読み直した結果「見つかりません」やエラーの表示になると、フォーカスを
+  // 戻した要件の見出しも消える。そのときは、表示した知らせにフォーカスを移す（位置が分からなくならないように）
+  const { state, dataUpdatedAt, errorUpdateCount } = page
+  useEffect(() => {
+    const since = awaitingRefetchSinceRef.current
+    if (since === null) {
+      return
+    }
+    if (state === 'notFound' || state === 'error') {
+      awaitingRefetchSinceRef.current = null
+      document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
+    } else if (state === 'success' && dataUpdatedAt > since) {
+      // 読み直しが終わり、チケットを表示できた（見出しにフォーカスがあるまま）
+      awaitingRefetchSinceRef.current = null
+    }
+    // errorUpdateCount：エラーの表示のまま、読み直しにまた失敗したときも、待つのをやめる
+  }, [state, dataUpdatedAt, errorUpdateCount])
+
+  // 戻す先が画面にないとき（読み直した結果「見つかりません」やエラーの表示になったときなど）は、
+  // 見出し、その知らせの順に、画面にあるものに戻す。どれもないとき（ユーザーが替わって読み込み中の
+  // 表示になったときなど）は、いつも画面にある見出し「チケット詳細」に戻す
+  const finalFocusEl = () =>
+    (lostEditRef.current ? null : document.getElementById(TICKET_EDIT_BUTTON_ID)) ??
+    document.getElementById(TICKET_TITLE_HEADING_ID) ??
+    document.getElementById(TICKET_DETAIL_MESSAGE_ID) ??
+    document.getElementById(TICKET_PAGE_HEADING_ID)
+
+  const submit = (values: TicketTextValues) => {
+    setIsSaving(true)
+    update.mutate(toUpdateRequest(values), {
+      onSuccess: () => setIsOpen(false),
+      onError: (error) => {
+        // 権限がない・見つからない・解決済みなど、もう一度保存しても直らないときは閉じる。
+        // 接続できない・サーバーのエラーなどは、開いたまま入力を残す（書き直さなくて済むように）
+        if (isUnrecoverableUpdateError(error)) {
+          lostEditRef.current = true
+          awaitingRefetchSinceRef.current = page.dataUpdatedAt
+          setIsOpen(false)
+        }
+      },
+      onSettled: () => setIsSaving(false),
+    })
+  }
+
+  return {
+    isOpen,
+    openCount,
+    isSaving,
+    open,
+    close: () => setIsOpen(false),
+    submit,
+    finalFocusEl,
+  }
+}
+
+const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
   const isValidId = isValidTicketId(ticketId)
+  const draft = useCommentDraft(ticketId ?? '')
+  const reply = useReplyDraft(ticketId ?? '')
   // ID の形が正しくないときは、API を呼ばずに「見つかりません」にする
-  const { data, isPending, isError, isFetching, error, refetch, errorUpdateCount } =
+  const { data, isPending, isError, isFetching, error, refetch, errorUpdateCount, dataUpdatedAt } =
     useTicketDetail(isValidId ? ticketId : undefined)
 
   // 存在しない・見る権限がない（BE はどちらも 404）
@@ -32,16 +340,67 @@ export const TicketDetailContainer = () => {
           ? 'loading'
           : 'success'
 
+  const edit = useTicketEdit(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
+  // チケットを一度でも読み込めたか（編集のダイアログを置くかどうか）
+  const [hasLoaded, setHasLoaded] = useState(false)
+  if (data !== undefined && !hasLoaded) {
+    setHasLoaded(true)
+  }
+  // チケットのデータがなくなった（ユーザーが替わって消えたなど）ら、編集をやめる
+  // （あとで新しいユーザーとして読み込めても、前のユーザーの編集のダイアログを開き直さないため）
+  if (data === undefined && edit.isOpen) {
+    edit.close()
+  }
+
   return (
-    <TicketDetailPage
-      state={state}
-      ticket={data}
-      onRetry={() => {
-        setIsRetryRequested(true)
-        void refetch().finally(() => setIsRetryRequested(false))
-      }}
-      isRetrying={isFetching && (isError || isRetryingAfterError)}
-      errorCount={errorUpdateCount}
-    />
+    <>
+      <TicketDetailPage
+        state={state}
+        ticket={data}
+        onRetry={() => {
+          setIsRetryRequested(true)
+          void refetch().finally(() => setIsRetryRequested(false))
+        }}
+        isRetrying={isFetching && (isError || isRetryingAfterError)}
+        errorCount={errorUpdateCount}
+        afterContent={
+          isValidId && (
+            <>
+              <TicketCommentForm
+                content={draft.content}
+                onChange={draft.setContent}
+                onSubmit={draft.submit}
+                isSubmitting={draft.isSending}
+              />
+              <TicketHistorySection ticketId={ticketId} reply={reply} />
+            </>
+          )
+        }
+        onEdit={edit.open}
+      />
+      {/*
+        ダイアログは、チケットを一度読み込めてから置き、そのあとは取り除かない。
+        チケットのデータがなくなった（ユーザーが替わって消えたなど）ときは、取り除かずに閉じる（上の edit.close）
+        （開いたまま取り除くと、ダイアログの中にフォーカスを閉じ込める仕組みが外れずに残るおそれがあるため）。
+        入れておく内容は、開いたときに使うだけ
+      */}
+      {hasLoaded && (
+        <TicketEditDialog
+          open={edit.isOpen}
+          openCount={edit.openCount}
+          initialValues={{ title: data?.title ?? '', detail: data?.detail ?? '' }}
+          onClose={edit.close}
+          onSubmit={edit.submit}
+          isSubmitting={edit.isSaving}
+          finalFocusEl={edit.finalFocusEl}
+        />
+      )}
+    </>
   )
+}
+
+export const TicketDetailContainer = () => {
+  const { ticketId } = useParams()
+  // チケットごとに作り直す（別のチケットに移ったとき、入力中の質疑応答や送信中の状態を持ち越さないため）
+  return <TicketDetailView key={ticketId} ticketId={ticketId} />
 }

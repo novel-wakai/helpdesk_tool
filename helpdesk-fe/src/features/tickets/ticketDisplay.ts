@@ -86,3 +86,6 @@ export const ticketDetailPath = (ticketId: number) => `/tickets/${ticketId}`
  */
 export const isValidTicketId = (value: string | undefined): value is string =>
   value !== undefined && /^[1-9][0-9]{0,9}$/.test(value) && Number(value) <= 2 ** 31 - 1
+
+/** 対応履歴の「返信」ボタンの id（返信の入力欄を閉じたあとに、フォーカスを戻す先） */
+export const replyButtonId = (historyId: number) => `ticket-history-reply-${historyId}`
