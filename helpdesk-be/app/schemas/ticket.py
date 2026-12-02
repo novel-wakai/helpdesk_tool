@@ -70,14 +70,20 @@ class TicketDetail(TicketListItem):
     # ログイン中のユーザーが、要件・詳細を変えられるか（画面の「編集」ボタンを出すかどうか）。
     # 決まりは BE（app/services/ticket.py の can_edit_ticket）にまとめ、画面では判断しない
     can_edit: bool
+    # ログイン中のユーザーが、今のステータスから変えられる先（変えてよい人でなければ空）。
+    # 決まりは BE（app/services/ticket.py の allowed_statuses）にまとめ、画面はボタンを出すだけ
+    allowed_statuses: list[TicketStatus]
 
     @classmethod
-    def from_ticket(cls, ticket: Ticket, *, can_edit: bool) -> "TicketDetail":
+    def from_ticket(
+        cls, ticket: Ticket, *, can_edit: bool, allowed_statuses: list[TicketStatus]
+    ) -> "TicketDetail":
         item = TicketListItem.from_ticket(ticket)
         return cls(
             **{name: getattr(item, name) for name in TicketListItem.model_fields},
             detail=ticket.detail,
             can_edit=can_edit,
+            allowed_statuses=allowed_statuses,
         )
 
 
@@ -186,6 +192,15 @@ class TicketUpdateRequest(_TicketTextRequest):
 
     公開設定・ステータスなどは、ここでは変えない（受け取ったら、知らない項目として 422 にする）。
     """
+
+
+class TicketStatusChangeRequest(BaseModel):
+    """ステータスを変えるときに受け取る項目（変える先だけ）。知らない項目は 422 にする。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 変える先のステータス（new・assigned・in_progress・resolved・closed のどれか。ほかは 422）
+    status: TicketStatus
 
 
 class TicketCommentRequest(BaseModel):

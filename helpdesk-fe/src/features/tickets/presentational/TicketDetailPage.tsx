@@ -15,13 +15,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link as RouterLink } from 'react-router'
 
 import type { TicketDetail } from '../../../api/tickets'
-import {
-  formatQuestionDateTime,
-  publicLabel,
-  ticketStatusColor,
-  ticketStatusLabel,
-  UNASSIGNED_LABEL,
-} from '../ticketDisplay'
+import { formatQuestionDateTime, publicLabel, UNASSIGNED_LABEL } from '../ticketDisplay'
+import { TicketStatusPanel, type StatusChangeProps } from './TicketStatusPanel'
 
 export const TICKET_NOT_FOUND_MESSAGE = 'チケットが見つかりません'
 export const TICKET_DETAIL_LOADING_MESSAGE = '読み込み中'
@@ -51,6 +46,8 @@ type Props = {
   afterContent?: ReactNode
   /** 「編集」ボタンを押したとき。チケットを変えられる（can_edit）ときだけボタンを出す */
   onEdit?: () => void
+  /** ステータスの変更（ステータスの枠で、移れる先のボタンを押したとき） */
+  status?: StatusChangeProps
 }
 
 /** 項目名と値の 1 組 */
@@ -107,11 +104,7 @@ const TicketContent = ({ ticket, onEdit }: { ticket: TicketDetail; onEdit?: () =
           {publicLabel(ticket.is_public)}
         </Badge>
       </Item>
-      <Item label="ステータス">
-        <Badge colorPalette={ticketStatusColor(ticket.status)} variant="subtle">
-          {ticketStatusLabel(ticket.status)}
-        </Badge>
-      </Item>
+      {/* ステータスは、下の「ステータス」の枠に表示する */}
       <Item label="質問者">{ticket.requester_name}</Item>
       <Item label="担当者">
         <Text as="span" color={ticket.assignee_name ? undefined : 'fg.muted'}>
@@ -139,6 +132,7 @@ const TicketDetailBody = ({
   errorCount,
   afterContent,
   onEdit,
+  status,
 }: Props) => {
   if (state === 'loading') {
     return (
@@ -191,6 +185,8 @@ const TicketDetailBody = ({
   return (
     <Stack gap="6">
       <TicketContent ticket={ticket} onEdit={onEdit} />
+      {/* チケットの内容と質疑応答の間に、ステータスの枠を置く */}
+      <TicketStatusPanel ticket={ticket} status={status} />
       {afterContent}
     </Stack>
   )

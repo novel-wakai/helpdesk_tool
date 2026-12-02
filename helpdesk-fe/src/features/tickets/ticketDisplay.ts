@@ -89,3 +89,12 @@ export const isValidTicketId = (value: string | undefined): value is string =>
 
 /** 対応履歴の「返信」ボタンの id（返信の入力欄を閉じたあとに、フォーカスを戻す先） */
 export const replyButtonId = (historyId: number) => `ticket-history-reply-${historyId}`
+
+/** ステータスの並び（進む順） */
+export const TICKET_STATUS_ORDER: TicketStatus[] = [
+  'new',
+  'assigned',
+  'in_progress',
+  'resolved',
+  'closed',
+]

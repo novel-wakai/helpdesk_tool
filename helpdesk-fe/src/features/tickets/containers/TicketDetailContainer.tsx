@@ -4,8 +4,10 @@ import { useParams } from 'react-router'
 
 import { isUnrecoverableUpdateError } from '../../../api/ticketErrors'
 
+import type { TicketStatus } from '../../../api/tickets'
 import { toaster } from '../../../components/toaster'
 import {
+  useChangeTicketStatus,
   usePostTicketComment,
   useTicketDetail,
   useTicketHistories,
@@ -21,14 +23,17 @@ import {
 } from '../presentational/TicketDetailPage'
 import { TicketEditDialog } from '../presentational/TicketEditDialog'
 import { TicketHistoryList, type ReplyState } from '../presentational/TicketHistoryList'
-import { isValidTicketId, replyButtonId } from '../ticketDisplay'
+import { isValidTicketId, replyButtonId, ticketStatusLabel } from '../ticketDisplay'
 import {
   TICKET_COMMENT_FAILED_TITLE,
   TICKET_REPLY_FAILED_TITLE,
+  TICKET_STATUS_CHANGE_FAILED_TITLE,
   TICKET_UPDATE_FAILED_TITLE,
   ticketCommentErrorReason,
   ticketCommentSentMessage,
   ticketReplySentMessage,
+  ticketStatusChangedMessage,
+  ticketStatusChangeErrorReason,
   ticketUpdatedMessage,
   ticketUpdateErrorReason,
   toUpdateRequest,
@@ -313,6 +318,92 @@ const useTicketEdit = (
   }
 }
 
+/** フォーカスの行き先がなくなったか（何にもフォーカスがない、または消えた要素にある） */
+const isFocusLost = () => {
+  const active = document.activeElement
+  return active === null || active === document.body || !active.isConnected
+}
+
+/**
+ * ステータスの変更（押した時点で変える。確認は出さない）。変えている最中の先は、この画面で持つ
+ * （チケットの読み直しで表示が一時的に消えても、二重に変えないため）
+ */
+const useStatusChange = (
+  ticketId: string,
+  page: {
+    state: 'loading' | 'notFound' | 'error' | 'success'
+    dataUpdatedAt: number
+    errorUpdateCount: number
+  },
+) => {
+  const [changingTo, setChangingTo] = useState<TicketStatus | null>(null)
+  // 断られて読み直しを待っている間は、断られたときの詳細のデータの更新時刻（待っていなければ null）
+  const awaitingRefetchSinceRef = useRef<number | null>(null)
+  const change = useChangeTicketStatus(ticketId, {
+    // 変えられたかどうかは、変えている間に画面を移っても知らせる（useChangeTicketStatus）
+    onSuccess: (ticket) => {
+      toaster.create({
+        id: `ticket-status-${ticket.id}-${ticket.status}-${Date.now()}`,
+        type: 'success',
+        title: ticketStatusChangedMessage(ticketId, ticketStatusLabel(ticket.status)),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketStatusChangeErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_STATUS_CHANGE_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  // 断られて読み直した結果、「見つかりません」やエラーの表示になると、ステータスの表示も消える。
+  // そのときは、表示した知らせにフォーカスを移す（位置が分からなくならないように）
+  const { state, dataUpdatedAt, errorUpdateCount } = page
+  useEffect(() => {
+    const since = awaitingRefetchSinceRef.current
+    if (since === null) {
+      return
+    }
+    if (state === 'notFound' || state === 'error') {
+      awaitingRefetchSinceRef.current = null
+      if (isFocusLost()) {
+        document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
+      }
+    } else if (state === 'success' && dataUpdatedAt > since) {
+      awaitingRefetchSinceRef.current = null
+    }
+  }, [state, dataUpdatedAt, errorUpdateCount])
+
+  return {
+    changingTo,
+    onChange: (status: TicketStatus) => {
+      if (changingTo !== null) {
+        return
+      }
+      setChangingTo(status)
+      change.mutate(status, {
+        // 押したボタンは消えずに、そのまま今のステータスになるため、フォーカスはそのまま
+        onError: (error) => {
+          // 権限がない・見つからない・移れない先だったときは、読み直す。読み直した結果「見つかりません」
+          // などの表示になったら、上の効果で、その知らせにフォーカスを移す
+          if (isUnrecoverableUpdateError(error)) {
+            awaitingRefetchSinceRef.current = dataUpdatedAt
+          }
+        },
+        onSettled: () => setChangingTo(null),
+      })
+    },
+  }
+}
+
 const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
   const isValidId = isValidTicketId(ticketId)
   const draft = useCommentDraft(ticketId ?? '')
@@ -341,6 +432,7 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
           : 'success'
 
   const edit = useTicketEdit(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
+  const statusChange = useStatusChange(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
   // チケットを一度でも読み込めたか（編集のダイアログを置くかどうか）
   const [hasLoaded, setHasLoaded] = useState(false)
   if (data !== undefined && !hasLoaded) {
@@ -377,6 +469,7 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
           )
         }
         onEdit={edit.open}
+        status={statusChange}
       />
       {/*
         ダイアログは、チケットを一度読み込めてから置き、そのあとは取り除かない。

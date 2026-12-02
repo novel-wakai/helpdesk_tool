@@ -2,7 +2,7 @@ from sqlalchemy import ColumnElement, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from app.domain.ticket_history_kind import TicketHistoryKind
-from app.domain.ticket_status import TicketStatus
+from app.domain.ticket_status import STATUS_TRANSITIONS, TICKET_STATUS_LABELS, TicketStatus
 from app.domain.user_role import UserRole
 from app.models.ticket import Ticket
 from app.models.ticket_history import TicketHistory
@@ -201,6 +201,70 @@ def update_ticket(db: Session, user: User, ticket_id: int, *, title: str, detail
         # 行のロックを外す（何も変えていないため、commit しても DB は変わらない）
         db.commit()
     # 応答に使う質問者・担当者を、まとめて読み込み直す
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()
+
+
+def can_change_status(user: User, ticket: Ticket) -> bool:
+    """ステータスを変えてよい人か。管理者と、そのチケットの担当者（サポート担当）だけ。
+
+    ロールが増えたときに変えられる人が増えないよう、変えられる人を列挙する。
+    """
+    if user.role == UserRole.ADMIN:
+        return True
+    return user.role == UserRole.SUPPORT and ticket.assignee_id == user.id
+
+
+def allowed_statuses(user: User, ticket: Ticket) -> list[TicketStatus]:
+    """ユーザーが、今のステータスから変えられる先（変えてよい人でなければ空）。"""
+    if not can_change_status(user, ticket):
+        return []
+    return list(STATUS_TRANSITIONS[ticket.status])
+
+
+class StatusChangeForbiddenError(Exception):
+    """ステータスを変えてよい人ではない（行をロックしてから確かめ直した結果を含む）。"""
+
+
+class StatusTransitionError(Exception):
+    """今のステータスから、その先には変えられない。"""
+
+
+def change_status(db: Session, user: User, ticket_id: int, *, status: TicketStatus) -> Ticket:
+    """ステータスを変え、対応履歴に「ステータスを「xxx」に変更しました」と残す。
+
+    チケットの行をロックしてから、変えてよい人か（担当者が替わっていないか）と、移れる先かを
+    確かめる（確かめてから変えるまでの間に、ほかの人が変えても、決まりに合わない変更をしないため）。
+    対応者は、実際に変えた人（担当者、または管理者）。
+    """
+    ticket = db.scalars(
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if not can_change_status(user, ticket):
+        # 行のロックを外す（何も変えていないため、commit しても DB は変わらない）
+        db.commit()
+        raise StatusChangeForbiddenError
+    if status not in STATUS_TRANSITIONS[ticket.status]:
+        db.commit()
+        raise StatusTransitionError
+    ticket.status = status
+    db.add(
+        TicketHistory(
+            ticket_id=ticket.id,
+            kind=TicketHistoryKind.STATUS_CHANGED,
+            actor_id=user.id,
+            content=f"ステータスを「{TICKET_STATUS_LABELS[status]}」に変更しました",
+        )
+    )
+    db.commit()
     statement = (
         select(Ticket)
         .where(Ticket.id == ticket_id)

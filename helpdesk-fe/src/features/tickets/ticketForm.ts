@@ -201,3 +201,18 @@ export const ticketUpdateErrorReason = (error: unknown): string | null =>
     notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
     conflict: '解決済み・クローズのチケットは変更できません',
   })
+
+/** ステータスを変えたときの知らせ（例：「ID:1234 ステータスを「対応中」に変更しました」） */
+export const ticketStatusChangedMessage = (ticketId: string, statusLabel: string) =>
+  `ID:${ticketId} ステータスを「${statusLabel}」に変更しました`
+
+export const TICKET_STATUS_CHANGE_FAILED_TITLE = 'ステータスを変更できませんでした'
+
+/** ステータスを変えられなかった原因を、利用者に分かる言葉にする（401 は null） */
+export const ticketStatusChangeErrorReason = (error: unknown): string | null =>
+  requestErrorReason(error, {
+    forbidden: 'ステータスを変更する権限がありません',
+    notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
+    conflict:
+      '今のステータスからは、そのステータスに変更できません。ほかの人が先に変更した可能性があるため、最新の状態を読み直します',
+  })

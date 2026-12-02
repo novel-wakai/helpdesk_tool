@@ -61,7 +61,11 @@ test('タイトルをクリックすると、そのチケットの詳細画面�
     /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
   )
   await expect(main.locator('dt', { hasText: '公開設定' }).locator('+ dd')).toHaveText('公開')
-  await expect(main.locator('dt', { hasText: 'ステータス' }).locator('+ dd')).toHaveText('新規質問')
+  // ステータスは、ステータスの枠で今のものを示す（要件の枠には出さない）
+  await expect(
+    page.getByRole('region', { name: 'ステータス' }).locator('[aria-current="step"]'),
+  ).toHaveText(/新規質問/)
+  await expect(main.locator('dt', { hasText: 'ステータス' })).toHaveCount(0)
   await expect(main.locator('dt', { hasText: '担当者' }).locator('+ dd')).toHaveText('未割当')
   await screenshot(page, '02-ticket-detail')
 

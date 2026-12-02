@@ -17,14 +17,19 @@ from app.schemas.ticket import (
     TicketHistoryListResponse,
     TicketListItem,
     TicketListResponse,
+    TicketStatusChangeRequest,
     TicketUpdateRequest,
 )
 from app.services.ticket import (
     ReplyTargetError,
+    StatusChangeForbiddenError,
+    StatusTransitionError,
     TicketLockedError,
     add_comment,
+    allowed_statuses,
     can_create_ticket,
     can_edit_ticket,
+    change_status,
     create_ticket,
     get_visible_ticket,
     is_ticket_requester,
@@ -38,6 +43,8 @@ TICKET_NOT_FOUND_MESSAGE = "チケットが見つかりません"
 EDIT_FORBIDDEN_MESSAGE = "チケットを変更する権限がありません"
 EDIT_LOCKED_MESSAGE = "解決済み・クローズのチケットは変更できません"
 REPLY_TARGET_INVALID_MESSAGE = "返信先の質疑応答が見つかりません"
+STATUS_FORBIDDEN_MESSAGE = "ステータスを変更する権限がありません"
+STATUS_TRANSITION_MESSAGE = "今のステータスからは、そのステータスに変更できません"
 # チケットの ID（DB の INT）として取りうる範囲。範囲外は 422 にする
 TICKET_ID_MAX = 2**31 - 1
 # ID は数字だけ（先頭の 0・符号・空白・小数点などは受け付けない）。
@@ -103,6 +110,15 @@ def create_new_ticket(
     return TicketListItem.from_ticket(ticket)
 
 
+def detail_for(user: User, ticket: Ticket) -> TicketDetail:
+    """ユーザーから見たチケット詳細（変えられるか・変えられるステータスを含む）。"""
+    return TicketDetail.from_ticket(
+        ticket,
+        can_edit=can_edit_ticket(user, ticket),
+        allowed_statuses=allowed_statuses(user, ticket),
+    )
+
+
 def get_visible_ticket_or_404(db: Session, user: User, ticket_id: int) -> Ticket:
     """ユーザーが見てよいチケットを返す。
 
@@ -126,7 +142,7 @@ def get_ticket(
     どちらも同じ 404 にする（他人の非公開チケットがあることを知らせない）。
     """
     ticket = get_visible_ticket_or_404(db, current_user, ticket_id)
-    return TicketDetail.from_ticket(ticket, can_edit=can_edit_ticket(current_user, ticket))
+    return detail_for(current_user, ticket)
 
 
 @router.patch("/{ticket_id}", response_model=TicketDetail)
@@ -152,7 +168,7 @@ def update_ticket_text(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=EDIT_LOCKED_MESSAGE
         ) from None
-    return TicketDetail.from_ticket(updated, can_edit=can_edit_ticket(current_user, updated))
+    return detail_for(current_user, updated)
 
 
 @router.get("/{ticket_id}/histories", response_model=TicketHistoryListResponse)
@@ -202,3 +218,33 @@ def post_ticket_comment(
             detail=REPLY_TARGET_INVALID_MESSAGE,
         ) from None
     return TicketHistoryItem.from_history(history)
+
+
+@router.patch("/{ticket_id}/status", response_model=TicketDetail)
+def change_ticket_status(
+    ticket_id: TicketId,
+    body: TicketStatusChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TicketDetail:
+    """チケットのステータスを変える。ログインが必要で、変えられるのは担当者と管理者だけ。
+
+    - 見られないチケットは 404（チケットがあることを知らせない）
+    - 見られるが、担当者でも管理者でもないときは 403
+    - 今のステータスから移れない先（同じステータスを含む）は 409
+    変えたことを対応履歴に残し（対応者は変えた人）、詳細と同じ形で返す。
+    """
+    ticket = get_visible_ticket_or_404(db, current_user, ticket_id)
+    # 変えてよい人か（403）と遷移（409）は、change_status が行をロックしてから、この順で確かめる
+    # （担当者が、確かめてから変えるまでの間に替わっても、決まりに合わない変更をしないため）
+    try:
+        changed = change_status(db, current_user, ticket.id, status=body.status)
+    except StatusChangeForbiddenError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=STATUS_FORBIDDEN_MESSAGE
+        ) from None
+    except StatusTransitionError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=STATUS_TRANSITION_MESSAGE
+        ) from None
+    return detail_for(current_user, changed)

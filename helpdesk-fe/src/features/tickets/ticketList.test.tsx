@@ -26,6 +26,7 @@ vi.mock('../../api/tickets', () => ({
   fetchTicketHistories: vi.fn(),
   postTicketComment: vi.fn(),
   updateTicket: vi.fn(),
+  changeTicketStatus: vi.fn(),
 }))
 
 const user: User = {
