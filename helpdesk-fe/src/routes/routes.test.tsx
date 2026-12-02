@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fetchCurrentUser, login, type User } from '../api/auth'
 import { currentUserQueryKey } from '../api/queryClient'
+import { fetchTickets } from '../api/tickets'
 import {
   LOGIN_BUSY_MESSAGE,
   LOGIN_FAILED_MESSAGE,
@@ -17,6 +18,10 @@ vi.mock('../api/auth', () => ({
   logout: vi.fn(),
   fetchCurrentUser: vi.fn(),
 }))
+// ログイン後に表示するチケット一覧の API も、BE を呼ばない（beforeEach で空の一覧を返すようにする）
+vi.mock('../api/tickets', () => ({
+  fetchTickets: vi.fn(),
+}))
 
 const user: User = {
   id: 1,
@@ -26,7 +31,7 @@ const user: User = {
 }
 
 const loginHeading = () => screen.findByRole('heading', { name: 'ログイン' })
-const ticketHeading = () => screen.findByRole('heading', { name: 'Ticket 一覧' })
+const ticketHeading = () => screen.findByRole('heading', { name: 'チケット一覧' })
 
 const submitLogin = (email: string, password: string) => {
   fireEvent.change(screen.getByLabelText('メールアドレス'), { target: { value: email } })
@@ -35,6 +40,8 @@ const submitLogin = (email: string, password: string) => {
 }
 
 beforeEach(() => {
+  vi.mocked(fetchTickets).mockReset()
+  vi.mocked(fetchTickets).mockResolvedValue([])
   vi.mocked(fetchCurrentUser).mockReset()
   vi.mocked(login).mockReset()
 })
@@ -205,7 +212,7 @@ describe('ログインの状態を確かめている間', () => {
     // 確かめ終わるまで、ログイン画面に移らない
     expect(router.state.location.pathname).toBe('/tickets')
     expect(screen.queryByRole('heading', { name: 'ログイン' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Ticket 一覧' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'チケット一覧' })).not.toBeInTheDocument()
   })
 
   it('BE に接続できなければ、ログイン画面に移る', async () => {

@@ -17,7 +17,8 @@ export const renderWithProviders = (ui: ReactElement) =>
  * テストごとに新しい QueryClient を使う（前のテストのログイン状態を持ち越さない）。
  */
 export const renderRoutes = (initialPath: string | string[]) => {
-  const queryClient = createQueryClient()
+  // やり直しの回数は本番と同じにし、待ち時間だけ 0 にする（エラーのテストで本物の時間を待たない）
+  const queryClient = createQueryClient({ retryDelay: 0 })
   // 配列を渡すと、その順に開いた履歴を作る（最後の URL を表示する。戻るボタンの確認用）
   const initialEntries = Array.isArray(initialPath) ? initialPath : [initialPath]
   const router = createMemoryRouter(routes, { initialEntries })

@@ -1,0 +1,30 @@
+import { apiClient } from './client'
+
+/** チケットのステータス（BE は英字のコードで返す。日本語の表記は画面で付ける） */
+export type TicketStatus = 'new' | 'assigned' | 'in_progress' | 'resolved' | 'closed'
+
+/** チケット一覧の 1 行（BE の GET /tickets が返す項目） */
+export type TicketListItem = {
+  id: number
+  title: string
+  is_public: boolean
+  status: TicketStatus
+  /** 質問日（作成日時）。UTC（例：2026-03-02T06:30:00.123456Z） */
+  created_at: string
+  requester_name: string
+  /** 担当者がいないときは null */
+  assignee_name: string | null
+}
+
+type TicketListResponse = {
+  items: TicketListItem[]
+}
+
+/**
+ * ログイン中のユーザーが見てよいチケットを、質問日の新しい順に取得する。
+ * 見てよい範囲（社員には自分のチケットと公開のチケットだけ）は BE が決める。
+ */
+export const fetchTickets = async (): Promise<TicketListItem[]> => {
+  const { data } = await apiClient.get<TicketListResponse>('/tickets')
+  return data.items
+}
