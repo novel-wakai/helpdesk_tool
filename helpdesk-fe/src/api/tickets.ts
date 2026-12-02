@@ -65,6 +65,11 @@ export type TicketDetail = TicketListItem & {
    * 決まりは BE が持ち、画面はこれを見て「担当者になる」ボタンを出すだけ
    */
   can_assign_self: boolean
+  /**
+   * ログイン中のユーザーが、自分の担当を解除できるか（そのチケットの担当者で、担当者割り当て済み・対応中のとき）。
+   * 決まりは BE が持ち、画面はこれを見て「担当解除」ボタンを出すだけ
+   */
+  can_unassign_self: boolean
 }
 
 /**
@@ -80,11 +85,10 @@ export const fetchTicket = async (ticketId: string): Promise<TicketDetail> => {
  * 対応履歴の種類（comment：質疑応答、ticket_updated：起票者が要件・詳細を変更した、
  * status_changed：担当者・管理者がステータスを変更した、
  * visibility_changed：起票者・サポート担当・管理者が公開設定を変更した、
- * assigned：サポート担当が担当者になった。対応者はシステム）。
- * 担当解除は、あとで足す
+ * assigned：サポート担当が担当者になった、unassigned：担当者が担当を解除した。どちらも対応者はシステム）
  */
 export type TicketHistoryKind =
-  'comment' | 'ticket_updated' | 'status_changed' | 'visibility_changed' | 'assigned'
+  'comment' | 'ticket_updated' | 'status_changed' | 'visibility_changed' | 'assigned' | 'unassigned'
 
 /** 対応履歴の 1 件（BE の GET /tickets/{ID}/histories が返す項目） */
 export type TicketHistoryItem = {
@@ -186,10 +190,13 @@ export const changeTicketVisibility = async (
 }
 
 /**
- * 担当者を決める（今は、サポート担当が自分を担当者にするときだけ。自分以外の ID は 403、
- * 担当者のいない「新規質問」でなければ 409）。決めたあとのチケット詳細を返す
+ * 担当者を決める・外す（今は、サポート担当が自分を担当者にする〔自分の ID〕か、自分の担当を解除する
+ * 〔null〕ときだけ。自分以外の ID は 403、決まりに合わない状態なら 409）。変えたあとのチケット詳細を返す
  */
-export const assignTicket = async (ticketId: string, assigneeId: number): Promise<TicketDetail> => {
+export const assignTicket = async (
+  ticketId: string,
+  assigneeId: number | null,
+): Promise<TicketDetail> => {
   const { data } = await apiClient.patch<TicketDetail>(
     `/tickets/${encodeURIComponent(ticketId)}/assignee`,
     { assignee_id: assigneeId },

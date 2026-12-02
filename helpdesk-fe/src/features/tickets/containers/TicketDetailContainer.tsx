@@ -10,6 +10,7 @@ import { useCurrentUser } from '../../../hooks/useAuth'
 import {
   useChangeTicketStatus,
   useAssignTicketToSelf,
+  useUnassignTicketFromSelf,
   useChangeTicketVisibility,
   usePostTicketComment,
   useTicketDetail,
@@ -18,17 +19,19 @@ import {
 } from '../../../hooks/useTickets'
 import { TicketCommentForm } from '../presentational/TicketCommentForm'
 import {
+  TICKET_ASSIGN_BUTTON_ID,
   TICKET_ASSIGNEE_ID,
   TICKET_DETAIL_MESSAGE_ID,
   TICKET_EDIT_BUTTON_ID,
   TICKET_PAGE_HEADING_ID,
   TICKET_TITLE_HEADING_ID,
+  TICKET_UNASSIGN_BUTTON_ID,
   TICKET_VISIBILITY_PRIVATE_BUTTON_ID,
   TICKET_VISIBILITY_PUBLIC_BUTTON_ID,
   TicketDetailPage,
 } from '../presentational/TicketDetailPage'
 import { TicketEditDialog } from '../presentational/TicketEditDialog'
-import { TicketVisibilityConfirmDialog } from '../presentational/TicketVisibilityConfirmDialog'
+import { TicketConfirmDialog } from '../presentational/TicketConfirmDialog'
 import { TicketHistoryList, type ReplyState } from '../presentational/TicketHistoryList'
 import { isValidTicketId, replyButtonId, ticketStatusLabel } from '../ticketDisplay'
 import {
@@ -36,6 +39,7 @@ import {
   TICKET_COMMENT_FAILED_TITLE,
   TICKET_REPLY_FAILED_TITLE,
   TICKET_STATUS_CHANGE_FAILED_TITLE,
+  TICKET_UNASSIGN_FAILED_TITLE,
   TICKET_UPDATE_FAILED_TITLE,
   TICKET_VISIBILITY_CHANGE_FAILED_TITLE,
   ticketAssignedMessage,
@@ -45,6 +49,8 @@ import {
   ticketReplySentMessage,
   ticketStatusChangedMessage,
   ticketStatusChangeErrorReason,
+  ticketUnassignedMessage,
+  ticketUnassignErrorReason,
   ticketUpdatedMessage,
   ticketUpdateErrorReason,
   ticketVisibilityChangedMessage,
@@ -530,23 +536,87 @@ const useVisibilityChange = (ticketId: string, page: PageState) => {
 }
 
 /**
+ * 押したボタンが、操作の結果で消える（担当者になる・担当解除）ときの、フォーカスの行き先。
+ * 押してから、ボタンが消えるか、チケットを表示できなくなるまで待ち、フォーカスの行き先がなくなって
+ * いたら移す（利用者がほかの場所に移っていたら、そのまま）。
+ * - ボタンが消えたとき：focusIds のうち、画面にある最初のもの
+ * - 「見つかりません」やエラーの表示になったとき：その知らせ
+ * 結果が出るまでは、裏の読み直しでは待つのをやめない。断られたら、読み直しの結果が 1 回届いた時点で
+ * （ボタンが残っていても）待つのをやめる（あとで関係なくフォーカスを動かさないため）
+ */
+const useRefocusWhenButtonGone = (
+  page: PageState,
+  isButtonGone: boolean,
+  focusIds: readonly string[],
+) => {
+  // 待っている間は、待ち始めの詳細のデータの更新時刻（結果が出るまでは Infinity。待っていなければ null）
+  const awaitingSinceRef = useRef<number | null>(null)
+  // 詳細のデータの、最新の更新時刻（断られた時点の値を、待ち始めにするため）
+  const latestDataUpdatedAtRef = useRef(page.dataUpdatedAt)
+  // 移す先（毎回の描画で配列が作り直されても、効果を動かし直さないよう、ref で持つ）
+  const focusIdsRef = useRef(focusIds)
+  const { state, dataUpdatedAt, errorUpdateCount } = page
+  useEffect(() => {
+    latestDataUpdatedAtRef.current = dataUpdatedAt
+    focusIdsRef.current = focusIds
+  })
+  useEffect(() => {
+    const since = awaitingSinceRef.current
+    if (since === null) {
+      return
+    }
+    if (state === 'notFound' || state === 'error') {
+      awaitingSinceRef.current = null
+      if (isFocusLost()) {
+        document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
+      }
+    } else if (state === 'success' && isButtonGone) {
+      awaitingSinceRef.current = null
+      if (isFocusLost()) {
+        focusIdsRef.current
+          .map((id) => document.getElementById(id))
+          .find((element) => element !== null)
+          ?.focus()
+      }
+    } else if (state === 'success' && dataUpdatedAt > since) {
+      // 読み直してもボタンが残った（フォーカスはそのまま）
+      awaitingSinceRef.current = null
+    }
+    // errorUpdateCount：エラーの表示のまま、読み直しにまた失敗したときも、待つのをやめる
+  }, [state, isButtonGone, dataUpdatedAt, errorUpdateCount])
+
+  return {
+    /** 送り始めたとき */
+    start: () => {
+      awaitingSinceRef.current = Number.POSITIVE_INFINITY
+    },
+    /** 成功したとき。返ってきた内容を表示したら待つのをやめる（すでにやめていたら、そのまま） */
+    succeeded: () => {
+      if (awaitingSinceRef.current !== null) {
+        awaitingSinceRef.current = latestDataUpdatedAtRef.current
+      }
+    },
+    /**
+     * 断られたとき。権限がない・見つからない・状態が変わっていたときは、読み直しの結果を待つ。
+     * 接続できない・サーバーのエラーなどは、ボタンが残るため、待つのをやめる
+     */
+    failed: (error: unknown) => {
+      awaitingSinceRef.current = isUnrecoverableUpdateError(error)
+        ? latestDataUpdatedAtRef.current
+        : null
+    },
+  }
+}
+
+/**
  * 担当者になる（押した時点で決める。確認は出さない）。なろうとしている最中かどうかは、この画面で持つ
  * （チケットの読み直しで表示が一時的に消えても、二重に送らないため）。
  * 担当者が決まると「担当者になる」ボタンは消えるため、フォーカスの行き先がなくなったときは、
  * 担当者の名前に移す（決まった担当者が分かるように。ほかの人が先に担当者になって断られたときも同じ）
  */
-const useAssignSelf = (
-  ticketId: string,
-  page: PageState & { canAssignSelf: boolean | undefined },
-) => {
+const useAssignSelf = (ticketId: string, page: PageState, canAssignSelf: boolean | undefined) => {
   const [isAssigning, setIsAssigning] = useState(false)
-  // フォーカスを移すために待っている間は、待ち始めの詳細のデータの更新時刻（待っていなければ null）。
-  // 結果が出るまでは Infinity にし、ボタンが消える（担当者が決まる）か、チケットを表示できなくなるまで
-  // 待つ（その間の裏の読み直しでは、待つのをやめない）。断られたら、そのときの更新時刻にし、
-  // 読み直しの結果が 1 回届いたら、ボタンが残っていても待つのをやめる（あとで関係なくフォーカスを動かさない）
-  const awaitingSinceRef = useRef<number | null>(null)
-  // 詳細のデータの、最新の更新時刻（断られた時点の値を、待ち始めにするため）
-  const latestDataUpdatedAtRef = useRef(page.dataUpdatedAt)
+  const refocus = useRefocusWhenButtonGone(page, canAssignSelf === false, [TICKET_ASSIGNEE_ID])
   const { data: user } = useCurrentUser()
   const assign = useAssignTicketToSelf(ticketId, {
     // 担当者になれたかどうかは、なろうとしている間に画面を移っても知らせる（useAssignTicketToSelf）
@@ -573,32 +643,6 @@ const useAssignSelf = (
     },
   })
 
-  const { state, canAssignSelf, dataUpdatedAt, errorUpdateCount } = page
-  useEffect(() => {
-    latestDataUpdatedAtRef.current = dataUpdatedAt
-  }, [dataUpdatedAt])
-  useEffect(() => {
-    const since = awaitingSinceRef.current
-    if (since === null) {
-      return
-    }
-    if (state === 'notFound' || state === 'error') {
-      awaitingSinceRef.current = null
-      if (isFocusLost()) {
-        document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
-      }
-    } else if (state === 'success' && canAssignSelf === false) {
-      awaitingSinceRef.current = null
-      if (isFocusLost()) {
-        document.getElementById(TICKET_ASSIGNEE_ID)?.focus()
-      }
-    } else if (state === 'success' && dataUpdatedAt > since) {
-      // 読み直してもボタンが残った（フォーカスはそのまま）
-      awaitingSinceRef.current = null
-    }
-    // errorUpdateCount：エラーの表示のまま、読み直しにまた失敗したときも、待つのをやめる
-  }, [state, canAssignSelf, dataUpdatedAt, errorUpdateCount])
-
   return {
     isAssigning,
     onAssign: () => {
@@ -607,25 +651,88 @@ const useAssignSelf = (
         return
       }
       setIsAssigning(true)
-      awaitingSinceRef.current = Number.POSITIVE_INFINITY
+      refocus.start()
       assign.mutate(user.id, {
-        onSuccess: () => {
-          // 返ってきた内容を表示したら、待つのをやめる（ユーザーが替わって表示しなかったときも、
-          // 次の結果で待つのをやめる）。すでに表示して待つのをやめていたら、そのまま
-          if (awaitingSinceRef.current !== null) {
-            awaitingSinceRef.current = latestDataUpdatedAtRef.current
-          }
-        },
-        onError: (error) => {
-          // 権限がない・見つからない・すでに担当者がいるときは、読み直す（useTicketDetailMutation）。
-          // 読み直しの結果を待つ。接続できない・サーバーのエラーなどは、ボタンが残るため、待つのをやめる
-          awaitingSinceRef.current = isUnrecoverableUpdateError(error)
-            ? latestDataUpdatedAtRef.current
-            : null
-        },
+        onSuccess: refocus.succeeded,
+        onError: refocus.failed,
         onSettled: () => setIsAssigning(false),
       })
     },
+  }
+}
+
+/**
+ * 担当解除（確認してから解除する）。解除している最中かどうかは、この画面で持つ。
+ * 解除すると「担当解除」ボタンは消え、「担当者になる」ボタンが復活するため、フォーカスの行き先が
+ * なくなったときは、そのボタン（なければ担当者の表示）に移す
+ */
+const useUnassignSelf = (
+  ticketId: string,
+  page: PageState,
+  canUnassignSelf: boolean | undefined,
+) => {
+  const [isUnassigning, setIsUnassigning] = useState(false)
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false)
+  const refocus = useRefocusWhenButtonGone(page, canUnassignSelf === false, [
+    TICKET_ASSIGN_BUTTON_ID,
+    TICKET_ASSIGNEE_ID,
+  ])
+  const unassign = useUnassignTicketFromSelf(ticketId, {
+    // 解除できたかどうかは、解除している間に画面を移っても知らせる（useUnassignTicketFromSelf）
+    onSuccess: (ticket) => {
+      toaster.create({
+        id: `ticket-unassigned-${ticket.id}-${Date.now()}`,
+        type: 'success',
+        title: ticketUnassignedMessage(ticketId),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketUnassignErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_UNASSIGN_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  return {
+    isUnassigning,
+    isConfirmOpen,
+    /** 「担当解除」を押したとき。確認を出す */
+    onUnassign: () => {
+      if (!isUnassigning) {
+        setIsConfirmOpen(true)
+      }
+    },
+    confirm: () => {
+      setIsConfirmOpen(false)
+      if (isUnassigning) {
+        return
+      }
+      setIsUnassigning(true)
+      refocus.start()
+      unassign.mutate(undefined, {
+        onSuccess: refocus.succeeded,
+        onError: refocus.failed,
+        onSettled: () => setIsUnassigning(false),
+      })
+    },
+    closeConfirm: () => setIsConfirmOpen(false),
+    // 確認を閉じたら、押した「担当解除」ボタンに戻す。ボタンがないとき（解除できた・読み直した結果、
+    // 解除できなくなった・「見つかりません」などの表示になったときなど）は、画面にあるものに戻す
+    finalFocusEl: () =>
+      document.getElementById(TICKET_UNASSIGN_BUTTON_ID) ??
+      document.getElementById(TICKET_ASSIGN_BUTTON_ID) ??
+      document.getElementById(TICKET_ASSIGNEE_ID) ??
+      document.getElementById(TICKET_DETAIL_MESSAGE_ID) ??
+      document.getElementById(TICKET_PAGE_HEADING_ID),
   }
 }
 
@@ -658,12 +765,9 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
 
   const edit = useTicketEdit(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
   const statusChange = useStatusChange(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
-  const assignSelf = useAssignSelf(ticketId ?? '', {
-    state,
-    dataUpdatedAt,
-    errorUpdateCount,
-    canAssignSelf: data?.can_assign_self,
-  })
+  const page: PageState = { state, dataUpdatedAt, errorUpdateCount }
+  const assignSelf = useAssignSelf(ticketId ?? '', page, data?.can_assign_self)
+  const unassignSelf = useUnassignSelf(ticketId ?? '', page, data?.can_unassign_self)
   const visibilityChange = useVisibilityChange(ticketId ?? '', {
     state,
     dataUpdatedAt,
@@ -684,6 +788,11 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
   // （確認の「公開しますか？」と、今の状態が食い違わないように）
   if (visibilityChange.isConfirmOpen && (data?.can_change_visibility !== true || data.is_public)) {
     visibilityChange.closeConfirm()
+  }
+  // 担当解除の確認も、データがなくなった・解除できなくなったときはやめる（前のユーザーや、古い状態で
+  // 解除しないため）
+  if (unassignSelf.isConfirmOpen && data?.can_unassign_self !== true) {
+    unassignSelf.closeConfirm()
   }
 
   return (
@@ -717,6 +826,10 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
           isChanging: visibilityChange.isChanging,
         }}
         assign={{ onAssign: assignSelf.onAssign, isAssigning: assignSelf.isAssigning }}
+        unassign={{
+          onUnassign: unassignSelf.onUnassign,
+          isUnassigning: unassignSelf.isUnassigning,
+        }}
       />
       {/*
         ダイアログは、チケットを一度読み込めてから置き、そのあとは取り除かない。
@@ -737,11 +850,26 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
       )}
       {/* 編集のダイアログと同じく、チケットを一度読み込めてから置き、そのあとは取り除かない */}
       {hasLoaded && (
-        <TicketVisibilityConfirmDialog
+        <TicketConfirmDialog
           open={visibilityChange.isConfirmOpen}
+          title="チケットを公開しますか？"
+          description="公開にすると、すべての社員がこのチケットを見られるようになります。"
+          confirmLabel="公開にする"
           onClose={visibilityChange.closeConfirm}
           onConfirm={visibilityChange.confirm}
           finalFocusEl={visibilityChange.finalFocusEl}
+        />
+      )}
+      {hasLoaded && (
+        <TicketConfirmDialog
+          open={unassignSelf.isConfirmOpen}
+          title="担当を解除しますか？"
+          description="解除すると、ステータスは「新規質問」に戻り、ほかのサポート担当が担当者になれるようになります。"
+          confirmLabel="解除する"
+          confirmColorPalette="red"
+          onClose={unassignSelf.closeConfirm}
+          onConfirm={unassignSelf.confirm}
+          finalFocusEl={unassignSelf.finalFocusEl}
         />
       )}
     </>

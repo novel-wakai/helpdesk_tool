@@ -247,3 +247,17 @@ export const ticketAssignErrorReason = (error: unknown): string | null =>
     conflict:
       'すでに担当者が決まっています。ほかの人が先に担当者になった可能性があるため、最新の状態を読み直します',
   })
+
+/** 担当を解除したときの知らせ（例：「ID:1234 の担当を解除しました」） */
+export const ticketUnassignedMessage = (ticketId: string) => `ID:${ticketId} の担当を解除しました`
+
+export const TICKET_UNASSIGN_FAILED_TITLE = '担当を解除できませんでした'
+
+/** 担当を解除できなかった原因を、利用者に分かる言葉にする（401 は null） */
+export const ticketUnassignErrorReason = (error: unknown): string | null =>
+  requestErrorReason(error, {
+    forbidden: '担当を解除する権限がありません',
+    notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
+    conflict:
+      '担当を解除できません。担当者かステータスが変わった可能性があるため、最新の状態を読み直します',
+  })

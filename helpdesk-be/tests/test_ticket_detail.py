@@ -183,6 +183,8 @@ def test_detail_contains_detail_fields_without_email(
         "can_change_visibility": True,
         # 社員は担当者になれない（決まりは test_ticket_assign.py で確かめる）
         "can_assign_self": False,
+        # 社員は担当解除できない（決まりは test_ticket_unassign.py で確かめる）
+        "can_unassign_self": False,
     }
     assert "@example.com" not in response.text
 

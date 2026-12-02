@@ -79,6 +79,9 @@ class TicketDetail(TicketListItem):
     # ログイン中のユーザーが、自分を担当者にできるか（画面の「担当者になる」ボタンを出すかどうか）。
     # 決まりは BE（app/services/ticket.py の can_assign_self）にまとめ、画面では判断しない
     can_assign_self: bool
+    # ログイン中のユーザーが、自分の担当を解除できるか（画面の「担当解除」ボタンを出すかどうか）。
+    # 決まりは BE（app/services/ticket.py の can_unassign_self）にまとめ、画面では判断しない
+    can_unassign_self: bool
 
     @classmethod
     def from_ticket(
@@ -89,6 +92,7 @@ class TicketDetail(TicketListItem):
         allowed_statuses: list[TicketStatus],
         can_change_visibility: bool,
         can_assign_self: bool,
+        can_unassign_self: bool,
     ) -> "TicketDetail":
         item = TicketListItem.from_ticket(ticket)
         return cls(
@@ -98,6 +102,7 @@ class TicketDetail(TicketListItem):
             allowed_statuses=allowed_statuses,
             can_change_visibility=can_change_visibility,
             can_assign_self=can_assign_self,
+            can_unassign_self=can_unassign_self,
         )
 
 
@@ -231,15 +236,17 @@ class TicketVisibilityChangeRequest(BaseModel):
 
 
 class TicketAssigneeChangeRequest(BaseModel):
-    """担当者を決めるときに受け取る項目（担当者にするユーザーの ID）。知らない項目は 422 にする。
+    """担当者を決める・外すときに受け取る項目。知らない項目は 422 にする。
 
-    今は、サポート担当が自分を担当者にするときだけ使う（自分以外の ID は 403）。
+    今は、サポート担当が自分を担当者にする（自分の ID）か、自分の担当を解除する（null）ときだけ使う
+    （自分以外の ID は 403）。
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    # 担当者にするユーザーの ID（DB の INT の範囲の数だけ。文字列・null などは 422）
-    assignee_id: StrictInt = Field(ge=1, le=2**31 - 1)
+    # 担当者にするユーザーの ID（DB の INT の範囲の数）、または担当を解除する null。
+    # 項目は省けない（省くと 422。null を送ったときだけ解除する）。文字列・小数などは 422
+    assignee_id: StrictInt | None = Field(ge=1, le=2**31 - 1)
 
 
 class TicketCommentRequest(BaseModel):
