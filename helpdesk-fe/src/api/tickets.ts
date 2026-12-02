@@ -55,6 +55,11 @@ export type TicketDetail = TicketListItem & {
    * 決まりは BE が持ち、画面はこれを見てボタンを出すだけ
    */
   allowed_statuses: TicketStatus[]
+  /**
+   * ログイン中のユーザーが、公開設定を変えられるか（起票した本人・サポート担当・管理者。ステータスによらない）。
+   * 決まりは BE が持ち、画面はこれを見て「公開にする」などのボタンを出すだけ
+   */
+  can_change_visibility: boolean
 }
 
 /**
@@ -68,10 +73,12 @@ export const fetchTicket = async (ticketId: string): Promise<TicketDetail> => {
 
 /**
  * 対応履歴の種類（comment：質疑応答、ticket_updated：起票者が要件・詳細を変更した、
- * status_changed：担当者・管理者がステータスを変更した）。
+ * status_changed：担当者・管理者がステータスを変更した、
+ * visibility_changed：起票者・サポート担当・管理者が公開設定を変更した）。
  * 担当者になる・担当解除は、あとで足す
  */
-export type TicketHistoryKind = 'comment' | 'ticket_updated' | 'status_changed'
+export type TicketHistoryKind =
+  'comment' | 'ticket_updated' | 'status_changed' | 'visibility_changed'
 
 /** 対応履歴の 1 件（BE の GET /tickets/{ID}/histories が返す項目） */
 export type TicketHistoryItem = {
@@ -152,6 +159,22 @@ export const changeTicketStatus = async (
   const { data } = await apiClient.patch<TicketDetail>(
     `/tickets/${encodeURIComponent(ticketId)}/status`,
     { status },
+  )
+  return data
+}
+
+/**
+ * チケットの公開設定を変える（起票した本人・サポート担当・管理者だけ）。
+ * 「切り替えて」ではなく、変えたあとの値を送る（2 人が同時に押しても、押した人の意図と逆にならないため）。
+ * すでに同じ値なら、BE は何も変えずに今の内容を返す。変えたあとのチケット詳細を返す
+ */
+export const changeTicketVisibility = async (
+  ticketId: string,
+  isPublic: boolean,
+): Promise<TicketDetail> => {
+  const { data } = await apiClient.patch<TicketDetail>(
+    `/tickets/${encodeURIComponent(ticketId)}/visibility`,
+    { is_public: isPublic },
   )
   return data
 }

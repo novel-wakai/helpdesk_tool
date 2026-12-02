@@ -272,3 +272,54 @@ def change_status(db: Session, user: User, ticket_id: int, *, status: TicketStat
         .execution_options(populate_existing=True)
     )
     return db.scalars(statement).one()
+
+
+# 起票者でなくても公開設定を変えられるロール（サポート担当は、担当者でなくても変えられる）
+ROLES_THAT_CAN_CHANGE_ANY_VISIBILITY = frozenset({UserRole.SUPPORT, UserRole.ADMIN})
+
+
+def visibility_label(is_public: bool) -> str:
+    return "公開" if is_public else "非公開"
+
+
+def can_change_visibility(user: User, ticket: Ticket) -> bool:
+    """公開設定を変えてよい人か。起票した本人と、サポート担当・管理者（どのステータスでも）。
+
+    ロールが増えたときに変えられる人が増えないよう、変えられるロールを列挙する。
+    """
+    return user.role in ROLES_THAT_CAN_CHANGE_ANY_VISIBILITY or is_ticket_requester(user, ticket)
+
+
+def change_visibility(db: Session, user: User, ticket_id: int, *, is_public: bool) -> Ticket:
+    """公開設定を変え、対応履歴に「公開設定を「非公開」に変更しました」と残す。
+
+    変えてよい人かどうかは、呼び出し側で確かめる（can_change_visibility。起票者とロールは
+    あとから変わらないため、ロックの前に確かめてよい）。
+    行をロックしてから今の値と比べる（2 人が同時に同じ値にしても、履歴を二重に残さないため）。
+    すでに同じ値なら、保存も履歴もしない。
+    """
+    ticket = db.scalars(
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if ticket.is_public != is_public:
+        ticket.is_public = is_public
+        db.add(
+            TicketHistory(
+                ticket_id=ticket.id,
+                kind=TicketHistoryKind.VISIBILITY_CHANGED,
+                actor_id=user.id,
+                content=f"公開設定を「{visibility_label(is_public)}」に変更しました",
+            )
+        )
+    # 変えたときは保存し、変えていないときは行のロックを外す（DB は変わらない）
+    db.commit()
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()

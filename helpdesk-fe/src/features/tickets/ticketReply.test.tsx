@@ -48,6 +48,7 @@ const ticket: TicketDetail = {
   assignee_name: 'Test.Support',
   can_edit: false,
   allowed_statuses: [],
+  can_change_visibility: false,
 }
 
 const history = (id: number, overrides: Partial<TicketHistoryItem> = {}): TicketHistoryItem => ({

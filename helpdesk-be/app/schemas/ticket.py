@@ -73,10 +73,18 @@ class TicketDetail(TicketListItem):
     # ログイン中のユーザーが、今のステータスから変えられる先（変えてよい人でなければ空）。
     # 決まりは BE（app/services/ticket.py の allowed_statuses）にまとめ、画面はボタンを出すだけ
     allowed_statuses: list[TicketStatus]
+    # ログイン中のユーザーが、公開設定を変えられるか（画面の「公開にする」などを出すか）。
+    # 決まりは BE（app/services/ticket.py の can_change_visibility）にまとめ、画面では判断しない
+    can_change_visibility: bool
 
     @classmethod
     def from_ticket(
-        cls, ticket: Ticket, *, can_edit: bool, allowed_statuses: list[TicketStatus]
+        cls,
+        ticket: Ticket,
+        *,
+        can_edit: bool,
+        allowed_statuses: list[TicketStatus],
+        can_change_visibility: bool,
     ) -> "TicketDetail":
         item = TicketListItem.from_ticket(ticket)
         return cls(
@@ -84,6 +92,7 @@ class TicketDetail(TicketListItem):
             detail=ticket.detail,
             can_edit=can_edit,
             allowed_statuses=allowed_statuses,
+            can_change_visibility=can_change_visibility,
         )
 
 
@@ -201,6 +210,19 @@ class TicketStatusChangeRequest(BaseModel):
 
     # 変える先のステータス（new・assigned・in_progress・resolved・closed のどれか。ほかは 422）
     status: TicketStatus
+
+
+class TicketVisibilityChangeRequest(BaseModel):
+    """公開設定を変えるときに受け取る項目（変えたあとの値だけ）。知らない項目は 422 にする。
+
+    「切り替える」ではなく変えたあとの値を受け取る（2 人が同時に押しても、押した人の意図と
+    逆にならないため）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 変えたあとの公開設定。true / false だけを受け付ける（"true" や 1 などは 422）
+    is_public: StrictBool
 
 
 class TicketCommentRequest(BaseModel):

@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios'
 
 import type { TicketCreateRequest, TicketUpdateRequest } from '../../api/tickets'
+import { publicLabel } from './ticketDisplay'
 
 /** 要件・詳細・質疑応答の文字数の上限（BE の確認と同じ） */
 export const TICKET_TITLE_MAX_LENGTH = 100
@@ -215,4 +216,20 @@ export const ticketStatusChangeErrorReason = (error: unknown): string | null =>
     notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
     conflict:
       '今のステータスからは、そのステータスに変更できません。ほかの人が先に変更した可能性があるため、最新の状態を読み直します',
+  })
+
+/**
+ * 公開設定を変えたときの知らせ（例：「ID:1234 を非公開に設定しました」）。
+ * 表記は、詳細画面の「公開」「非公開」と同じ
+ */
+export const ticketVisibilityChangedMessage = (ticketId: string, isPublic: boolean) =>
+  `ID:${ticketId} を${publicLabel(isPublic)}に設定しました`
+
+export const TICKET_VISIBILITY_CHANGE_FAILED_TITLE = '公開設定を変更できませんでした'
+
+/** 公開設定を変えられなかった原因を、利用者に分かる言葉にする（401 は null） */
+export const ticketVisibilityChangeErrorReason = (error: unknown): string | null =>
+  requestErrorReason(error, {
+    forbidden: '公開設定を変更する権限がありません',
+    notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
   })

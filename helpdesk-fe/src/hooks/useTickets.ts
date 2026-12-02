@@ -7,6 +7,7 @@ import {
   fetchTickets,
   postTicketComment,
   changeTicketStatus,
+  changeTicketVisibility,
   updateTicket,
   type TicketDetail,
   type TicketStatus,
@@ -209,5 +210,19 @@ export const useChangeTicketStatus = (
   useTicketDetailMutation(
     ticketId,
     (status: TicketStatus) => changeTicketStatus(ticketId, status),
+    callbacks,
+  )
+
+/** チケットの公開設定を変える（起票した本人・サポート担当・管理者だけ。流れは useTicketDetailMutation） */
+export const useChangeTicketVisibility = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (ticket: TicketDetail) => void
+    onError: (error: unknown) => void
+  },
+) =>
+  useTicketDetailMutation(
+    ticketId,
+    (isPublic: boolean) => changeTicketVisibility(ticketId, isPublic),
     callbacks,
   )
