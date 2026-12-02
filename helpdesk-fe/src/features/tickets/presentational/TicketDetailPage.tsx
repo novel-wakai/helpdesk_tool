@@ -4,6 +4,7 @@ import {
   Breadcrumb,
   Button,
   Grid,
+  Group,
   Heading,
   HStack,
   Link,
@@ -30,6 +31,16 @@ export const TICKET_EDIT_BUTTON_ID = 'ticket-detail-edit'
 export const TICKET_DETAIL_MESSAGE_ID = 'ticket-detail-message'
 /** 画面の見出し「チケット詳細」（いつも画面にある。フォーカスを戻す先が、ほかにないとき） */
 export const TICKET_PAGE_HEADING_ID = 'ticket-detail-page-heading'
+/** 公開設定の切り替えの「公開」（公開にする確認を閉じたあとに、フォーカスを戻す先）と「非公開」 */
+export const TICKET_VISIBILITY_PUBLIC_BUTTON_ID = 'ticket-detail-visibility-public'
+export const TICKET_VISIBILITY_PRIVATE_BUTTON_ID = 'ticket-detail-visibility-private'
+
+export type VisibilityChangeProps = {
+  /** ボタンを押したとき。変えたあとの値（公開にするなら true）を渡す */
+  onToggle: (nextIsPublic: boolean) => void
+  /** 変えている最中か。その間は、ボタンを押せない */
+  isChanging: boolean
+}
 
 type Props = {
   /**
@@ -48,6 +59,8 @@ type Props = {
   onEdit?: () => void
   /** ステータスの変更（ステータスの枠で、移れる先のボタンを押したとき） */
   status?: StatusChangeProps
+  /** 公開設定の変更。変えられる（can_change_visibility）ときだけボタンを出す */
+  visibility?: VisibilityChangeProps
 }
 
 /** 項目名と値の 1 組 */
@@ -62,7 +75,95 @@ const Item = ({ label, children }: { label: string; children: ReactNode }) => (
   </>
 )
 
-const TicketContent = ({ ticket, onEdit }: { ticket: TicketDetail; onEdit?: () => void }) => (
+const VISIBILITY_DESCRIPTION_ID = 'ticket-detail-visibility-description'
+
+/** 公開設定ごとの、見られる人の説明 */
+const visibilityDescription = (isPublic: boolean) =>
+  isPublic ? 'すべての社員が見られます' : '起票者・サポート担当・管理者だけが見られます'
+
+/**
+ * 公開設定の表示と切り替え。
+ * 変えられる人（起票した本人・サポート担当・管理者）には、「公開」「非公開」の 2 つを並べた切り替えを出し、
+ * 今の設定を塗りつぶしの色にする。もう一方を押すと、その設定に変える。
+ * 変えられない人には、今の設定だけを表示する。どちらも、下に見られる人の説明を出す
+ */
+const VisibilitySetting = ({
+  ticket,
+  visibility,
+}: {
+  ticket: TicketDetail
+  visibility?: VisibilityChangeProps
+}) => (
+  <Stack gap="1" align="start">
+    {/* 変えられるか（起票した本人・サポート担当・管理者）は BE が決める。BE でも必ず確かめる */}
+    {ticket.can_change_visibility && visibility !== undefined ? (
+      <Group
+        attached
+        role="group"
+        aria-label="公開設定"
+        aria-describedby={VISIBILITY_DESCRIPTION_ID}
+      >
+        {([true, false] as const).map((isPublic) => {
+          const label = publicLabel(isPublic)
+          const isCurrent = isPublic === ticket.is_public
+          // 押せない（今の設定・変えている最中）ときも、disabled にはしない。
+          // disabled にすると、押したボタンがそのまま今の設定になったときに、フォーカスが外れるため。
+          // 押せないことは aria-disabled で知らせ、押しても何もしない
+          const isClickable = !isCurrent && !visibility.isChanging
+          return (
+            <Button
+              key={label}
+              id={
+                isPublic ? TICKET_VISIBILITY_PUBLIC_BUTTON_ID : TICKET_VISIBILITY_PRIVATE_BUTTON_ID
+              }
+              size="sm"
+              minW="20"
+              variant={isCurrent ? 'solid' : 'outline'}
+              // 今の設定の色は、公開は teal、非公開は red（ほかの画面の「非公開」の色に合わせる）
+              colorPalette={isCurrent ? (isPublic ? 'teal' : 'red') : 'gray'}
+              fontWeight={isCurrent ? 'bold' : 'normal'}
+              // 押せない（data-disabled）ときも薄くしない（今の設定が見づらくならないように。
+              // Chakra は data-disabled のボタンを薄く表示するため、ここで打ち消す）
+              opacity={1}
+              cursor={isClickable ? 'pointer' : 'default'}
+              onClick={isClickable ? () => visibility.onToggle(isPublic) : undefined}
+              aria-disabled={!isClickable}
+              // 押せないときは、マウスを乗せても色を変えない（data-disabled は見た目だけに効く）
+              data-disabled={isClickable ? undefined : ''}
+              aria-busy={!isCurrent && visibility.isChanging}
+              // 今の設定であることを、読み上げでも分かるようにする
+              aria-current={isCurrent ? 'true' : undefined}
+              // 読み上げの名前は、見えている文字から始める。押せる方は、押すと何が起きるか分かる名前にする
+              aria-label={isCurrent ? label : `${label}にする`}
+              // 読み上げソフトによっては、まとまり（group）の説明を読まないため、ボタンにも説明を結び付ける
+              aria-describedby={VISIBILITY_DESCRIPTION_ID}
+            >
+              {!isCurrent && visibility.isChanging && <Spinner size="xs" aria-hidden="true" />}
+              {label}
+            </Button>
+          )
+        })}
+      </Group>
+    ) : (
+      <Badge colorPalette={ticket.is_public ? 'gray' : 'red'} variant="subtle">
+        {publicLabel(ticket.is_public)}
+      </Badge>
+    )}
+    <Text id={VISIBILITY_DESCRIPTION_ID} color="fg.muted" fontSize="xs">
+      {visibilityDescription(ticket.is_public)}
+    </Text>
+  </Stack>
+)
+
+const TicketContent = ({
+  ticket,
+  onEdit,
+  visibility,
+}: {
+  ticket: TicketDetail
+  onEdit?: () => void
+  visibility?: VisibilityChangeProps
+}) => (
   <Stack gap="6" bg="white" borderWidth="1px" rounded="md" p="6">
     <HStack align="start" justify="space-between" gap="4">
       <Stack gap="1" minW="0">
@@ -100,9 +201,7 @@ const TicketContent = ({ ticket, onEdit }: { ticket: TicketDetail; onEdit?: () =
     <Grid as="dl" templateColumns="max-content 1fr" columnGap="8" rowGap="3" alignItems="center">
       <Item label="質問日">{formatQuestionDateTime(ticket.created_at)}</Item>
       <Item label="公開設定">
-        <Badge colorPalette={ticket.is_public ? 'gray' : 'red'} variant="subtle">
-          {publicLabel(ticket.is_public)}
-        </Badge>
+        <VisibilitySetting ticket={ticket} visibility={visibility} />
       </Item>
       {/* ステータスは、下の「ステータス」の枠に表示する */}
       <Item label="質問者">{ticket.requester_name}</Item>
@@ -133,6 +232,7 @@ const TicketDetailBody = ({
   afterContent,
   onEdit,
   status,
+  visibility,
 }: Props) => {
   if (state === 'loading') {
     return (
@@ -184,7 +284,7 @@ const TicketDetailBody = ({
   }
   return (
     <Stack gap="6">
-      <TicketContent ticket={ticket} onEdit={onEdit} />
+      <TicketContent ticket={ticket} onEdit={onEdit} visibility={visibility} />
       {/* チケットの内容と質疑応答の間に、ステータスの枠を置く */}
       <TicketStatusPanel ticket={ticket} status={status} />
       {afterContent}

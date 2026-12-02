@@ -54,6 +54,7 @@ const ticket: TicketDetail = {
   assignee_name: 'Test.Support',
   can_edit: false,
   allowed_statuses: [],
+  can_change_visibility: false,
 }
 
 const detailHeading = () => screen.findByRole('heading', { name: 'チケット詳細' })
@@ -94,7 +95,8 @@ describe('チケットの内容（受け入れ要件）', () => {
     expect(screen.getByRole('heading', { name: ticket.title })).toHaveAccessibleDescription('要件')
     // 質問日は日本時間の日付と時刻
     expect(valueOf('質問日')).toBe('2026/03/03 00:30')
-    expect(valueOf('公開設定')).toBe('非公開')
+    // 今の設定と、見られる人の説明（変えられない人には、切り替えのボタンを出さない）
+    expect(valueOf('公開設定')).toBe('非公開起票者・サポート担当・管理者だけが見られます')
     expect(currentStatus()).toBe('対応中')
     // 要件の枠には、ステータスの行を出さない（ステータスの枠に出す）
     expect(screen.queryByText('ステータス', { selector: 'dt' })).not.toBeInTheDocument()
@@ -136,7 +138,7 @@ describe('チケットの内容（受け入れ要件）', () => {
     renderRoutes('/tickets/7')
     await findTitle()
 
-    expect(valueOf('公開設定')).toBe('公開')
+    expect(valueOf('公開設定')).toBe('公開すべての社員が見られます')
     expect(valueOf('担当者')).toBe('未割当')
   })
 

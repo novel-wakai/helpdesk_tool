@@ -60,7 +60,10 @@ test('タイトルをクリックすると、そのチケットの詳細画面�
   await expect(main.locator('dt', { hasText: '質問日' }).locator('+ dd')).toHaveText(
     /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
   )
-  await expect(main.locator('dt', { hasText: '公開設定' }).locator('+ dd')).toHaveText('公開')
+  // 公開設定の値（起票者なので「公開」「非公開」の切り替えが出て、今の設定を示す。ticketVisibility.spec.ts）
+  await expect(
+    main.locator('dt', { hasText: '公開設定' }).locator('+ dd').locator('[aria-current="true"]'),
+  ).toHaveText('公開')
   // ステータスは、ステータスの枠で今のものを示す（要件の枠には出さない）
   await expect(
     page.getByRole('region', { name: 'ステータス' }).locator('[aria-current="step"]'),

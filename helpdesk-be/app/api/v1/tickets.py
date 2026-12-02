@@ -19,6 +19,7 @@ from app.schemas.ticket import (
     TicketListResponse,
     TicketStatusChangeRequest,
     TicketUpdateRequest,
+    TicketVisibilityChangeRequest,
 )
 from app.services.ticket import (
     ReplyTargetError,
@@ -27,9 +28,11 @@ from app.services.ticket import (
     TicketLockedError,
     add_comment,
     allowed_statuses,
+    can_change_visibility,
     can_create_ticket,
     can_edit_ticket,
     change_status,
+    change_visibility,
     create_ticket,
     get_visible_ticket,
     is_ticket_requester,
@@ -45,6 +48,7 @@ EDIT_LOCKED_MESSAGE = "解決済み・クローズのチケットは変更でき
 REPLY_TARGET_INVALID_MESSAGE = "返信先の質疑応答が見つかりません"
 STATUS_FORBIDDEN_MESSAGE = "ステータスを変更する権限がありません"
 STATUS_TRANSITION_MESSAGE = "今のステータスからは、そのステータスに変更できません"
+VISIBILITY_FORBIDDEN_MESSAGE = "公開設定を変更する権限がありません"
 # チケットの ID（DB の INT）として取りうる範囲。範囲外は 422 にする
 TICKET_ID_MAX = 2**31 - 1
 # ID は数字だけ（先頭の 0・符号・空白・小数点などは受け付けない）。
@@ -116,6 +120,7 @@ def detail_for(user: User, ticket: Ticket) -> TicketDetail:
         ticket,
         can_edit=can_edit_ticket(user, ticket),
         allowed_statuses=allowed_statuses(user, ticket),
+        can_change_visibility=can_change_visibility(user, ticket),
     )
 
 
@@ -247,4 +252,28 @@ def change_ticket_status(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=STATUS_TRANSITION_MESSAGE
         ) from None
+    return detail_for(current_user, changed)
+
+
+@router.patch("/{ticket_id}/visibility", response_model=TicketDetail)
+def change_ticket_visibility(
+    ticket_id: TicketId,
+    body: TicketVisibilityChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TicketDetail:
+    """チケットの公開設定を変える。ログインが必要で、変えられるのは起票者・サポート担当・管理者。
+
+    - 見られないチケットは 404（チケットがあることを知らせない）
+    - 見られるが変えられない人（他人の公開チケットを見ている社員）は 403
+    - どのステータスでも変えられる
+    - すでに同じ値なら、何も変えずに 200（履歴も残さない）
+    変えたことを対応履歴に残し（対応者は変えた人）、詳細と同じ形で返す。
+    """
+    ticket = get_visible_ticket_or_404(db, current_user, ticket_id)
+    if not can_change_visibility(current_user, ticket):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=VISIBILITY_FORBIDDEN_MESSAGE
+        )
+    changed = change_visibility(db, current_user, ticket.id, is_public=body.is_public)
     return detail_for(current_user, changed)

@@ -47,6 +47,7 @@ const ticket: TicketDetail = {
   assignee_name: null,
   can_edit: true,
   allowed_statuses: [],
+  can_change_visibility: false,
 }
 
 const updated: TicketDetail = { ...ticket, title: '新しい要件', detail: '新しい詳細' }

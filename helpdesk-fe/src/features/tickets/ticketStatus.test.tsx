@@ -49,6 +49,7 @@ const ticket: TicketDetail = {
   assignee_name: 'Test.Support',
   can_edit: false,
   allowed_statuses: ['in_progress', 'resolved', 'closed'],
+  can_change_visibility: false,
 }
 
 const inProgress: TicketDetail = {
@@ -285,6 +286,21 @@ describe('変えられなかったとき（受け入れ要件）', () => {
       expect(currentStep()).toHaveFocus()
     },
   )
+
+  it('断られて読み直してもボタンが残るときは、フォーカスが外れていても、要件の見出しに移さない', async () => {
+    vi.mocked(changeTicketStatus).mockRejectedValue(httpError(409))
+    await openTicket()
+    vi.mocked(fetchTicket).mockResolvedValue(inProgress)
+
+    // マウスで押してもボタンにフォーカスが入らないブラウザ（macOS の Safari など）と同じく、
+    // フォーカスしないまま押す
+    fireEvent.click(statusButton('対応中'))
+
+    await findToast('ステータスを変更できませんでした')
+    await waitFor(() => expect(currentStep()).toHaveTextContent('対応中'))
+    await act(async () => {})
+    expect(screen.getByRole('heading', { name: ticket.title })).not.toHaveFocus()
+  })
 
   it('404（見つからない）ときは、原因を知らせ、読み直して「見つかりません」を表示し、その知らせに移る', async () => {
     vi.mocked(changeTicketStatus).mockRejectedValue(httpError(404))

@@ -8,6 +8,7 @@ import type { TicketStatus } from '../../../api/tickets'
 import { toaster } from '../../../components/toaster'
 import {
   useChangeTicketStatus,
+  useChangeTicketVisibility,
   usePostTicketComment,
   useTicketDetail,
   useTicketHistories,
@@ -19,9 +20,12 @@ import {
   TICKET_EDIT_BUTTON_ID,
   TICKET_PAGE_HEADING_ID,
   TICKET_TITLE_HEADING_ID,
+  TICKET_VISIBILITY_PRIVATE_BUTTON_ID,
+  TICKET_VISIBILITY_PUBLIC_BUTTON_ID,
   TicketDetailPage,
 } from '../presentational/TicketDetailPage'
 import { TicketEditDialog } from '../presentational/TicketEditDialog'
+import { TicketVisibilityConfirmDialog } from '../presentational/TicketVisibilityConfirmDialog'
 import { TicketHistoryList, type ReplyState } from '../presentational/TicketHistoryList'
 import { isValidTicketId, replyButtonId, ticketStatusLabel } from '../ticketDisplay'
 import {
@@ -29,6 +33,7 @@ import {
   TICKET_REPLY_FAILED_TITLE,
   TICKET_STATUS_CHANGE_FAILED_TITLE,
   TICKET_UPDATE_FAILED_TITLE,
+  TICKET_VISIBILITY_CHANGE_FAILED_TITLE,
   ticketCommentErrorReason,
   ticketCommentSentMessage,
   ticketReplySentMessage,
@@ -36,6 +41,8 @@ import {
   ticketStatusChangeErrorReason,
   ticketUpdatedMessage,
   ticketUpdateErrorReason,
+  ticketVisibilityChangedMessage,
+  ticketVisibilityChangeErrorReason,
   toUpdateRequest,
   type TicketTextValues,
 } from '../ticketForm'
@@ -324,21 +331,64 @@ const isFocusLost = () => {
   return active === null || active === document.body || !active.isConnected
 }
 
+type PageState = {
+  state: 'loading' | 'notFound' | 'error' | 'success'
+  dataUpdatedAt: number
+  errorUpdateCount: number
+}
+
+/**
+ * 変更を断られて読み直したあとの、フォーカスの行き先（ステータス・公開設定の変更で使う）。
+ * 読み直した結果、フォーカスの行き先がなくなったときだけ移す（利用者がほかの場所に移っていたら、そのまま）。
+ * - 「見つかりません」やエラーの表示になったとき：その知らせ
+ * - チケットを表示できたが、押したボタンが画面から消えたとき（変えられなくなったなど）：要件の見出し。
+ *   ボタンが残っているときは動かさない（マウスで押してもボタンにフォーカスが入らないブラウザ
+ *   〔macOS の Safari など〕で、ボタンが残っているのに見出しへ飛ばないように）
+ * 返す関数は、断られたときに呼ぶ（そのときの詳細のデータの更新時刻を覚え、それより新しい結果を待つ）。
+ * 引数は、押したボタンがあるかを確かめるための id（どれも画面になくなったら、消えたとみなす）。
+ * 省くと、チケットを表示できたときは、フォーカスを動かさない
+ */
+const useRefocusAfterRefetch = (page: PageState) => {
+  // 読み直しを待っている間は、断られたときの詳細のデータの更新時刻（待っていなければ null）
+  const awaitingRefetchSinceRef = useRef<number | null>(null)
+  // 押したボタンの id（消えたかどうかを確かめる）
+  const pressedIdsRef = useRef<readonly string[]>([])
+  const { state, dataUpdatedAt, errorUpdateCount } = page
+  useEffect(() => {
+    const since = awaitingRefetchSinceRef.current
+    if (since === null) {
+      return
+    }
+    if (state === 'notFound' || state === 'error') {
+      awaitingRefetchSinceRef.current = null
+      if (isFocusLost()) {
+        document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
+      }
+    } else if (state === 'success' && dataUpdatedAt > since) {
+      awaitingRefetchSinceRef.current = null
+      const ids = pressedIdsRef.current
+      const isPressedGone =
+        ids.length > 0 && ids.every((id) => document.getElementById(id) === null)
+      if (isPressedGone && isFocusLost()) {
+        document.getElementById(TICKET_TITLE_HEADING_ID)?.focus()
+      }
+    }
+    // errorUpdateCount：エラーの表示のまま、読み直しにまた失敗したときも、待つのをやめる
+  }, [state, dataUpdatedAt, errorUpdateCount])
+
+  return (pressedIds: readonly string[] = []) => {
+    pressedIdsRef.current = pressedIds
+    awaitingRefetchSinceRef.current = dataUpdatedAt
+  }
+}
+
 /**
  * ステータスの変更（押した時点で変える。確認は出さない）。変えている最中の先は、この画面で持つ
  * （チケットの読み直しで表示が一時的に消えても、二重に変えないため）
  */
-const useStatusChange = (
-  ticketId: string,
-  page: {
-    state: 'loading' | 'notFound' | 'error' | 'success'
-    dataUpdatedAt: number
-    errorUpdateCount: number
-  },
-) => {
+const useStatusChange = (ticketId: string, page: PageState) => {
   const [changingTo, setChangingTo] = useState<TicketStatus | null>(null)
-  // 断られて読み直しを待っている間は、断られたときの詳細のデータの更新時刻（待っていなければ null）
-  const awaitingRefetchSinceRef = useRef<number | null>(null)
+  const awaitRefetch = useRefocusAfterRefetch(page)
   const change = useChangeTicketStatus(ticketId, {
     // 変えられたかどうかは、変えている間に画面を移っても知らせる（useChangeTicketStatus）
     onSuccess: (ticket) => {
@@ -364,24 +414,6 @@ const useStatusChange = (
     },
   })
 
-  // 断られて読み直した結果、「見つかりません」やエラーの表示になると、ステータスの表示も消える。
-  // そのときは、表示した知らせにフォーカスを移す（位置が分からなくならないように）
-  const { state, dataUpdatedAt, errorUpdateCount } = page
-  useEffect(() => {
-    const since = awaitingRefetchSinceRef.current
-    if (since === null) {
-      return
-    }
-    if (state === 'notFound' || state === 'error') {
-      awaitingRefetchSinceRef.current = null
-      if (isFocusLost()) {
-        document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
-      }
-    } else if (state === 'success' && dataUpdatedAt > since) {
-      awaitingRefetchSinceRef.current = null
-    }
-  }, [state, dataUpdatedAt, errorUpdateCount])
-
   return {
     changingTo,
     onChange: (status: TicketStatus) => {
@@ -392,15 +424,102 @@ const useStatusChange = (
       change.mutate(status, {
         // 押したボタンは消えずに、そのまま今のステータスになるため、フォーカスはそのまま
         onError: (error) => {
-          // 権限がない・見つからない・移れない先だったときは、読み直す。読み直した結果「見つかりません」
-          // などの表示になったら、上の効果で、その知らせにフォーカスを移す
+          // 権限がない・見つからない・移れない先だったときは、読み直す（useTicketDetailMutation）。
+          // 読み直した結果「見つかりません」などの表示になったら、その知らせにフォーカスを移す
+          // （ステータスのボタンは、変えられなくなっても消えないため、ボタンの id は渡さない）
           if (isUnrecoverableUpdateError(error)) {
-            awaitingRefetchSinceRef.current = dataUpdatedAt
+            awaitRefetch()
           }
         },
         onSettled: () => setChangingTo(null),
       })
     },
+  }
+}
+
+/** 公開設定の切り替えのボタン（どちらも画面からなくなったら、変えられなくなったなど） */
+const VISIBILITY_BUTTON_IDS = [
+  TICKET_VISIBILITY_PUBLIC_BUTTON_ID,
+  TICKET_VISIBILITY_PRIVATE_BUTTON_ID,
+] as const
+
+/**
+ * 公開設定の変更。非公開にするときは押した時点で変え、公開にするときは確認してから変える。
+ * 変えている最中かどうかは、この画面で持つ（チケットの読み直しで表示が一時的に消えても、二重に変えないため）
+ */
+const useVisibilityChange = (ticketId: string, page: PageState) => {
+  const [isChanging, setIsChanging] = useState(false)
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false)
+  const awaitRefetch = useRefocusAfterRefetch(page)
+  const change = useChangeTicketVisibility(ticketId, {
+    // 変えられたかどうかは、変えている間に画面を移っても知らせる（useChangeTicketVisibility）
+    onSuccess: (ticket) => {
+      toaster.create({
+        id: `ticket-visibility-${ticket.id}-${String(ticket.is_public)}-${Date.now()}`,
+        type: 'success',
+        title: ticketVisibilityChangedMessage(ticketId, ticket.is_public),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketVisibilityChangeErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_VISIBILITY_CHANGE_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  const send = (isPublic: boolean) => {
+    if (isChanging) {
+      return
+    }
+    setIsChanging(true)
+    change.mutate(isPublic, {
+      // 押したボタンは消えずに、そのまま今の設定になるため、フォーカスはそのまま
+      onError: (error) => {
+        // 権限がない・見つからないときは、読み直す（useTicketDetailMutation）。読み直した結果、ボタンが
+        // 消えたり「見つかりません」などの表示になったりしたら、フォーカスを移す
+        if (isUnrecoverableUpdateError(error)) {
+          awaitRefetch(VISIBILITY_BUTTON_IDS)
+        }
+      },
+      onSettled: () => setIsChanging(false),
+    })
+  }
+
+  return {
+    isChanging,
+    isConfirmOpen,
+    onToggle: (nextIsPublic: boolean) => {
+      if (isChanging) {
+        return
+      }
+      if (nextIsPublic) {
+        // 公開にすると、すべての社員が見られるようになるため、確かめてから変える
+        setIsConfirmOpen(true)
+      } else {
+        send(false)
+      }
+    },
+    confirm: () => {
+      setIsConfirmOpen(false)
+      send(true)
+    },
+    closeConfirm: () => setIsConfirmOpen(false),
+    // 確認を閉じたら、押した「公開」のボタンに戻す。ボタンがないとき（読み直した結果、変えられなくなった・
+    // 「見つかりません」などの表示になった・ユーザーが替わったとき）は、画面にあるものに戻す
+    finalFocusEl: () =>
+      document.getElementById(TICKET_VISIBILITY_PUBLIC_BUTTON_ID) ??
+      document.getElementById(TICKET_TITLE_HEADING_ID) ??
+      document.getElementById(TICKET_DETAIL_MESSAGE_ID) ??
+      document.getElementById(TICKET_PAGE_HEADING_ID),
   }
 }
 
@@ -433,6 +552,11 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
 
   const edit = useTicketEdit(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
   const statusChange = useStatusChange(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
+  const visibilityChange = useVisibilityChange(ticketId ?? '', {
+    state,
+    dataUpdatedAt,
+    errorUpdateCount,
+  })
   // チケットを一度でも読み込めたか（編集のダイアログを置くかどうか）
   const [hasLoaded, setHasLoaded] = useState(false)
   if (data !== undefined && !hasLoaded) {
@@ -442,6 +566,12 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
   // （あとで新しいユーザーとして読み込めても、前のユーザーの編集のダイアログを開き直さないため）
   if (data === undefined && edit.isOpen) {
     edit.close()
+  }
+  // 同じく、公開にする確認もやめる（前のユーザーのチケットを、新しいユーザーで公開しないため）。
+  // 確認している間に、読み直した結果、変えられなくなったとき・ほかの人が先に公開にしていたときもやめる
+  // （確認の「公開しますか？」と、今の状態が食い違わないように）
+  if (visibilityChange.isConfirmOpen && (data?.can_change_visibility !== true || data.is_public)) {
+    visibilityChange.closeConfirm()
   }
 
   return (
@@ -470,6 +600,10 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
         }
         onEdit={edit.open}
         status={statusChange}
+        visibility={{
+          onToggle: visibilityChange.onToggle,
+          isChanging: visibilityChange.isChanging,
+        }}
       />
       {/*
         ダイアログは、チケットを一度読み込めてから置き、そのあとは取り除かない。
@@ -486,6 +620,15 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
           onSubmit={edit.submit}
           isSubmitting={edit.isSaving}
           finalFocusEl={edit.finalFocusEl}
+        />
+      )}
+      {/* 編集のダイアログと同じく、チケットを一度読み込めてから置き、そのあとは取り除かない */}
+      {hasLoaded && (
+        <TicketVisibilityConfirmDialog
+          open={visibilityChange.isConfirmOpen}
+          onClose={visibilityChange.closeConfirm}
+          onConfirm={visibilityChange.confirm}
+          finalFocusEl={visibilityChange.finalFocusEl}
         />
       )}
     </>
