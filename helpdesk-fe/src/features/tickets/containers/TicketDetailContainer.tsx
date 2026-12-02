@@ -6,8 +6,10 @@ import { isUnrecoverableUpdateError } from '../../../api/ticketErrors'
 
 import type { TicketStatus } from '../../../api/tickets'
 import { toaster } from '../../../components/toaster'
+import { useCurrentUser } from '../../../hooks/useAuth'
 import {
   useChangeTicketStatus,
+  useAssignTicketToSelf,
   useChangeTicketVisibility,
   usePostTicketComment,
   useTicketDetail,
@@ -16,6 +18,7 @@ import {
 } from '../../../hooks/useTickets'
 import { TicketCommentForm } from '../presentational/TicketCommentForm'
 import {
+  TICKET_ASSIGNEE_ID,
   TICKET_DETAIL_MESSAGE_ID,
   TICKET_EDIT_BUTTON_ID,
   TICKET_PAGE_HEADING_ID,
@@ -29,11 +32,14 @@ import { TicketVisibilityConfirmDialog } from '../presentational/TicketVisibilit
 import { TicketHistoryList, type ReplyState } from '../presentational/TicketHistoryList'
 import { isValidTicketId, replyButtonId, ticketStatusLabel } from '../ticketDisplay'
 import {
+  TICKET_ASSIGN_FAILED_TITLE,
   TICKET_COMMENT_FAILED_TITLE,
   TICKET_REPLY_FAILED_TITLE,
   TICKET_STATUS_CHANGE_FAILED_TITLE,
   TICKET_UPDATE_FAILED_TITLE,
   TICKET_VISIBILITY_CHANGE_FAILED_TITLE,
+  ticketAssignedMessage,
+  ticketAssignErrorReason,
   ticketCommentErrorReason,
   ticketCommentSentMessage,
   ticketReplySentMessage,
@@ -523,6 +529,106 @@ const useVisibilityChange = (ticketId: string, page: PageState) => {
   }
 }
 
+/**
+ * 担当者になる（押した時点で決める。確認は出さない）。なろうとしている最中かどうかは、この画面で持つ
+ * （チケットの読み直しで表示が一時的に消えても、二重に送らないため）。
+ * 担当者が決まると「担当者になる」ボタンは消えるため、フォーカスの行き先がなくなったときは、
+ * 担当者の名前に移す（決まった担当者が分かるように。ほかの人が先に担当者になって断られたときも同じ）
+ */
+const useAssignSelf = (
+  ticketId: string,
+  page: PageState & { canAssignSelf: boolean | undefined },
+) => {
+  const [isAssigning, setIsAssigning] = useState(false)
+  // フォーカスを移すために待っている間は、待ち始めの詳細のデータの更新時刻（待っていなければ null）。
+  // 結果が出るまでは Infinity にし、ボタンが消える（担当者が決まる）か、チケットを表示できなくなるまで
+  // 待つ（その間の裏の読み直しでは、待つのをやめない）。断られたら、そのときの更新時刻にし、
+  // 読み直しの結果が 1 回届いたら、ボタンが残っていても待つのをやめる（あとで関係なくフォーカスを動かさない）
+  const awaitingSinceRef = useRef<number | null>(null)
+  // 詳細のデータの、最新の更新時刻（断られた時点の値を、待ち始めにするため）
+  const latestDataUpdatedAtRef = useRef(page.dataUpdatedAt)
+  const { data: user } = useCurrentUser()
+  const assign = useAssignTicketToSelf(ticketId, {
+    // 担当者になれたかどうかは、なろうとしている間に画面を移っても知らせる（useAssignTicketToSelf）
+    onSuccess: (ticket) => {
+      toaster.create({
+        id: `ticket-assigned-${ticket.id}-${Date.now()}`,
+        type: 'success',
+        title: ticketAssignedMessage(ticketId),
+        duration: 5000,
+      })
+    },
+    onError: (error) => {
+      const reason = ticketAssignErrorReason(error)
+      // 401（ログインが切れた）のときは、アプリ全体の仕組みでログイン画面に移る（queryClient.ts）
+      if (reason === null) {
+        return
+      }
+      toaster.create({
+        type: 'error',
+        title: TICKET_ASSIGN_FAILED_TITLE,
+        description: reason,
+        duration: 8000,
+      })
+    },
+  })
+
+  const { state, canAssignSelf, dataUpdatedAt, errorUpdateCount } = page
+  useEffect(() => {
+    latestDataUpdatedAtRef.current = dataUpdatedAt
+  }, [dataUpdatedAt])
+  useEffect(() => {
+    const since = awaitingSinceRef.current
+    if (since === null) {
+      return
+    }
+    if (state === 'notFound' || state === 'error') {
+      awaitingSinceRef.current = null
+      if (isFocusLost()) {
+        document.getElementById(TICKET_DETAIL_MESSAGE_ID)?.focus()
+      }
+    } else if (state === 'success' && canAssignSelf === false) {
+      awaitingSinceRef.current = null
+      if (isFocusLost()) {
+        document.getElementById(TICKET_ASSIGNEE_ID)?.focus()
+      }
+    } else if (state === 'success' && dataUpdatedAt > since) {
+      // 読み直してもボタンが残った（フォーカスはそのまま）
+      awaitingSinceRef.current = null
+    }
+    // errorUpdateCount：エラーの表示のまま、読み直しにまた失敗したときも、待つのをやめる
+  }, [state, canAssignSelf, dataUpdatedAt, errorUpdateCount])
+
+  return {
+    isAssigning,
+    onAssign: () => {
+      // 自分の ID は、画面が知っているログイン中のユーザーのもの（BE は自分の ID だけを受け付ける）
+      if (isAssigning || user == null) {
+        return
+      }
+      setIsAssigning(true)
+      awaitingSinceRef.current = Number.POSITIVE_INFINITY
+      assign.mutate(user.id, {
+        onSuccess: () => {
+          // 返ってきた内容を表示したら、待つのをやめる（ユーザーが替わって表示しなかったときも、
+          // 次の結果で待つのをやめる）。すでに表示して待つのをやめていたら、そのまま
+          if (awaitingSinceRef.current !== null) {
+            awaitingSinceRef.current = latestDataUpdatedAtRef.current
+          }
+        },
+        onError: (error) => {
+          // 権限がない・見つからない・すでに担当者がいるときは、読み直す（useTicketDetailMutation）。
+          // 読み直しの結果を待つ。接続できない・サーバーのエラーなどは、ボタンが残るため、待つのをやめる
+          awaitingSinceRef.current = isUnrecoverableUpdateError(error)
+            ? latestDataUpdatedAtRef.current
+            : null
+        },
+        onSettled: () => setIsAssigning(false),
+      })
+    },
+  }
+}
+
 const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
   const isValidId = isValidTicketId(ticketId)
   const draft = useCommentDraft(ticketId ?? '')
@@ -552,6 +658,12 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
 
   const edit = useTicketEdit(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
   const statusChange = useStatusChange(ticketId ?? '', { state, dataUpdatedAt, errorUpdateCount })
+  const assignSelf = useAssignSelf(ticketId ?? '', {
+    state,
+    dataUpdatedAt,
+    errorUpdateCount,
+    canAssignSelf: data?.can_assign_self,
+  })
   const visibilityChange = useVisibilityChange(ticketId ?? '', {
     state,
     dataUpdatedAt,
@@ -604,6 +716,7 @@ const TicketDetailView = ({ ticketId }: { ticketId: string | undefined }) => {
           onToggle: visibilityChange.onToggle,
           isChanging: visibilityChange.isChanging,
         }}
+        assign={{ onAssign: assignSelf.onAssign, isAssigning: assignSelf.isAssigning }}
       />
       {/*
         ダイアログは、チケットを一度読み込めてから置き、そのあとは取り除かない。

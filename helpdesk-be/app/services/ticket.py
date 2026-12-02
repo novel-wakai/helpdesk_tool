@@ -323,3 +323,58 @@ def change_visibility(db: Session, user: User, ticket_id: int, *, is_public: boo
         .execution_options(populate_existing=True)
     )
     return db.scalars(statement).one()
+
+
+def can_assign_self(user: User, ticket: Ticket) -> bool:
+    """自分を担当者にできるか。サポート担当で、チケットが担当者のいない「新規質問」のとき。
+
+    ロールが増えたときに担当者になれる人が増えないよう、サポート担当だけを挙げる。
+    """
+    return (
+        user.role == UserRole.SUPPORT
+        and ticket.status == TicketStatus.NEW
+        and ticket.assignee_id is None
+    )
+
+
+class AssigneeConflictError(Exception):
+    """チケットが、担当者のいない「新規質問」ではない（ほかの人が先に担当者になったなど）。"""
+
+
+def assign_self(db: Session, user: User, ticket_id: int) -> Ticket:
+    """サポート担当が自分を担当者にし、ステータスを「担当者割り当て済み」にする。
+
+    サポート担当かどうかは、呼び出し側で確かめる（ロールはあとから変わらないため）。
+    チケットの行をロックしてから、担当者のいない「新規質問」かを確かめる（2 人が同時に押しても、
+    先の人だけを担当者にするため）。そうでなければ AssigneeConflictError。
+    対応履歴は 1 件だけ残す（対応者はシステム。「担当者 XX を担当に割り当てました」）。
+    """
+    ticket = db.scalars(
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+    if ticket.status != TicketStatus.NEW or ticket.assignee_id is not None:
+        # 行のロックを外す（何も変えていないため、commit しても DB は変わらない）
+        db.commit()
+        raise AssigneeConflictError
+    ticket.assignee_id = user.id
+    ticket.status = TicketStatus.ASSIGNED
+    db.add(
+        TicketHistory(
+            ticket_id=ticket.id,
+            kind=TicketHistoryKind.ASSIGNED,
+            # 業務の決まりで、担当者の割り当ては「システム」の対応として残す
+            actor_id=None,
+            content=f"担当者 {user.display_name} を担当に割り当てました",
+        )
+    )
+    db.commit()
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+        .execution_options(populate_existing=True)
+    )
+    return db.scalars(statement).one()

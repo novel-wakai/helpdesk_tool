@@ -55,6 +55,7 @@ const ticket: TicketDetail = {
   can_edit: false,
   allowed_statuses: [],
   can_change_visibility: false,
+  can_assign_self: false,
 }
 
 const detailHeading = () => screen.findByRole('heading', { name: 'チケット詳細' })
@@ -101,7 +102,8 @@ describe('チケットの内容（受け入れ要件）', () => {
     // 要件の枠には、ステータスの行を出さない（ステータスの枠に出す）
     expect(screen.queryByText('ステータス', { selector: 'dt' })).not.toBeInTheDocument()
     expect(valueOf('質問者')).toBe('Test.Employee')
-    expect(valueOf('担当者')).toBe('Test.Support')
+    // 「担当者：」は読み上げ用（見た目には出さない）
+    expect(valueOf('担当者')).toBe('担当者：Test.Support')
     expect(screen.getByRole('heading', { name: '詳細' })).toBeInTheDocument()
     expect(vi.mocked(fetchTicket).mock.calls[0][0]).toBe('7')
   })
@@ -139,7 +141,7 @@ describe('チケットの内容（受け入れ要件）', () => {
     await findTitle()
 
     expect(valueOf('公開設定')).toBe('公開すべての社員が見られます')
-    expect(valueOf('担当者')).toBe('未割当')
+    expect(valueOf('担当者')).toBe('担当者：未割当')
   })
 
   it('チケットの ID は画面に出さない', async () => {

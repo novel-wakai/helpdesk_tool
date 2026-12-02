@@ -49,6 +49,7 @@ const ticket: TicketDetail = {
   can_edit: false,
   allowed_statuses: [],
   can_change_visibility: false,
+  can_assign_self: false,
 }
 
 const history = (id: number, overrides: Partial<TicketHistoryItem> = {}): TicketHistoryItem => ({

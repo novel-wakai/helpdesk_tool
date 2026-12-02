@@ -181,6 +181,8 @@ def test_detail_contains_detail_fields_without_email(
         "allowed_statuses": [],
         # 起票者は、公開設定を変えられる（決まりは test_ticket_visibility.py で確かめる）
         "can_change_visibility": True,
+        # 社員は担当者になれない（決まりは test_ticket_assign.py で確かめる）
+        "can_assign_self": False,
     }
     assert "@example.com" not in response.text
 

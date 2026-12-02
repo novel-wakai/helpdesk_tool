@@ -233,3 +233,17 @@ export const ticketVisibilityChangeErrorReason = (error: unknown): string | null
     forbidden: '公開設定を変更する権限がありません',
     notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
   })
+
+/** 担当者になったときの知らせ（例：「ID:1234 の担当者になりました」） */
+export const ticketAssignedMessage = (ticketId: string) => `ID:${ticketId} の担当者になりました`
+
+export const TICKET_ASSIGN_FAILED_TITLE = '担当者になれませんでした'
+
+/** 担当者になれなかった原因を、利用者に分かる言葉にする（401 は null） */
+export const ticketAssignErrorReason = (error: unknown): string | null =>
+  requestErrorReason(error, {
+    forbidden: '担当者になる権限がありません',
+    notFound: 'チケットが見つかりません。チケット一覧から開き直してください',
+    conflict:
+      'すでに担当者が決まっています。ほかの人が先に担当者になった可能性があるため、最新の状態を読み直します',
+  })

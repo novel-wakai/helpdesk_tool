@@ -35,6 +35,17 @@ export const TICKET_PAGE_HEADING_ID = 'ticket-detail-page-heading'
 export const TICKET_VISIBILITY_PUBLIC_BUTTON_ID = 'ticket-detail-visibility-public'
 export const TICKET_VISIBILITY_PRIVATE_BUTTON_ID = 'ticket-detail-visibility-private'
 
+/** 「担当者になる」ボタンと、担当者の名前（担当者になったあとに、フォーカスを移す先） */
+export const TICKET_ASSIGN_BUTTON_ID = 'ticket-detail-assign'
+export const TICKET_ASSIGNEE_ID = 'ticket-detail-assignee'
+
+export type AssignProps = {
+  /** 「担当者になる」を押したとき */
+  onAssign: () => void
+  /** 担当者になろうとしている最中か。その間は、ボタンを押せない */
+  isAssigning: boolean
+}
+
 export type VisibilityChangeProps = {
   /** ボタンを押したとき。変えたあとの値（公開にするなら true）を渡す */
   onToggle: (nextIsPublic: boolean) => void
@@ -61,6 +72,8 @@ type Props = {
   status?: StatusChangeProps
   /** 公開設定の変更。変えられる（can_change_visibility）ときだけボタンを出す */
   visibility?: VisibilityChangeProps
+  /** 担当者になる。なれる（can_assign_self）ときだけボタンを出す */
+  assign?: AssignProps
 }
 
 /** 項目名と値の 1 組 */
@@ -155,14 +168,50 @@ const VisibilitySetting = ({
   </Stack>
 )
 
+/** 担当者の表示（全員）と、「担当者になる」ボタン（なれる人だけ） */
+const AssigneeSetting = ({ ticket, assign }: { ticket: TicketDetail; assign?: AssignProps }) => (
+  <HStack gap="3" wrap="wrap">
+    {/* tabIndex={-1}：担当者になったあと（ボタンが消えたあと）、ここにフォーカスを移せるように */}
+    <Text
+      as="span"
+      id={TICKET_ASSIGNEE_ID}
+      tabIndex={-1}
+      color={ticket.assignee_name ? undefined : 'fg.muted'}
+    >
+      {/* 担当者になったあと、ここにフォーカスを移したときに、何の名前か分かるように（見た目には出さない） */}
+      <Box as="span" srOnly>
+        担当者：
+      </Box>
+      {ticket.assignee_name ?? UNASSIGNED_LABEL}
+    </Text>
+    {/* なれるか（サポート担当で、担当者のいない「新規質問」）は BE が決める。BE でも必ず確かめる */}
+    {ticket.can_assign_self && assign !== undefined && (
+      // なろうとしている間も押せなくはしない（disabled にすると、キーボードのフォーカスが外れるため）
+      <Button
+        id={TICKET_ASSIGN_BUTTON_ID}
+        size="xs"
+        colorPalette="teal"
+        onClick={assign.isAssigning ? undefined : assign.onAssign}
+        aria-disabled={assign.isAssigning}
+        aria-busy={assign.isAssigning}
+      >
+        {assign.isAssigning && <Spinner size="xs" aria-hidden="true" />}
+        担当者になる
+      </Button>
+    )}
+  </HStack>
+)
+
 const TicketContent = ({
   ticket,
   onEdit,
   visibility,
+  assign,
 }: {
   ticket: TicketDetail
   onEdit?: () => void
   visibility?: VisibilityChangeProps
+  assign?: AssignProps
 }) => (
   <Stack gap="6" bg="white" borderWidth="1px" rounded="md" p="6">
     <HStack align="start" justify="space-between" gap="4">
@@ -206,9 +255,7 @@ const TicketContent = ({
       {/* ステータスは、下の「ステータス」の枠に表示する */}
       <Item label="質問者">{ticket.requester_name}</Item>
       <Item label="担当者">
-        <Text as="span" color={ticket.assignee_name ? undefined : 'fg.muted'}>
-          {ticket.assignee_name ?? UNASSIGNED_LABEL}
-        </Text>
+        <AssigneeSetting ticket={ticket} assign={assign} />
       </Item>
     </Grid>
     <Stack gap="2">
@@ -233,6 +280,7 @@ const TicketDetailBody = ({
   onEdit,
   status,
   visibility,
+  assign,
 }: Props) => {
   if (state === 'loading') {
     return (
@@ -284,7 +332,7 @@ const TicketDetailBody = ({
   }
   return (
     <Stack gap="6">
-      <TicketContent ticket={ticket} onEdit={onEdit} visibility={visibility} />
+      <TicketContent ticket={ticket} onEdit={onEdit} visibility={visibility} assign={assign} />
       {/* チケットの内容と質疑応答の間に、ステータスの枠を置く */}
       <TicketStatusPanel ticket={ticket} status={status} />
       {afterContent}

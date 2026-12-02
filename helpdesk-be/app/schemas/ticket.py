@@ -76,6 +76,9 @@ class TicketDetail(TicketListItem):
     # ログイン中のユーザーが、公開設定を変えられるか（画面の「公開にする」などを出すか）。
     # 決まりは BE（app/services/ticket.py の can_change_visibility）にまとめ、画面では判断しない
     can_change_visibility: bool
+    # ログイン中のユーザーが、自分を担当者にできるか（画面の「担当者になる」ボタンを出すかどうか）。
+    # 決まりは BE（app/services/ticket.py の can_assign_self）にまとめ、画面では判断しない
+    can_assign_self: bool
 
     @classmethod
     def from_ticket(
@@ -85,6 +88,7 @@ class TicketDetail(TicketListItem):
         can_edit: bool,
         allowed_statuses: list[TicketStatus],
         can_change_visibility: bool,
+        can_assign_self: bool,
     ) -> "TicketDetail":
         item = TicketListItem.from_ticket(ticket)
         return cls(
@@ -93,6 +97,7 @@ class TicketDetail(TicketListItem):
             can_edit=can_edit,
             allowed_statuses=allowed_statuses,
             can_change_visibility=can_change_visibility,
+            can_assign_self=can_assign_self,
         )
 
 
@@ -223,6 +228,18 @@ class TicketVisibilityChangeRequest(BaseModel):
 
     # 変えたあとの公開設定。true / false だけを受け付ける（"true" や 1 などは 422）
     is_public: StrictBool
+
+
+class TicketAssigneeChangeRequest(BaseModel):
+    """担当者を決めるときに受け取る項目（担当者にするユーザーの ID）。知らない項目は 422 にする。
+
+    今は、サポート担当が自分を担当者にするときだけ使う（自分以外の ID は 403）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    # 担当者にするユーザーの ID（DB の INT の範囲の数だけ。文字列・null などは 422）
+    assignee_id: StrictInt = Field(ge=1, le=2**31 - 1)
 
 
 class TicketCommentRequest(BaseModel):

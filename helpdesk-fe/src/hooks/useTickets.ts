@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  assignTicket,
   createTicket,
   fetchTicket,
   fetchTicketHistories,
@@ -224,5 +225,19 @@ export const useChangeTicketVisibility = (
   useTicketDetailMutation(
     ticketId,
     (isPublic: boolean) => changeTicketVisibility(ticketId, isPublic),
+    callbacks,
+  )
+
+/** 自分を担当者にする（サポート担当だけ。流れは useTicketDetailMutation）。変数は自分のユーザー ID */
+export const useAssignTicketToSelf = (
+  ticketId: string,
+  callbacks: {
+    onSuccess: (ticket: TicketDetail) => void
+    onError: (error: unknown) => void
+  },
+) =>
+  useTicketDetailMutation(
+    ticketId,
+    (assigneeId: number) => assignTicket(ticketId, assigneeId),
     callbacks,
   )

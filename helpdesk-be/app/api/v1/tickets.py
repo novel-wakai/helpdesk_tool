@@ -7,9 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.domain.user_role import UserRole
 from app.models.ticket import Ticket
 from app.models.user import User
 from app.schemas.ticket import (
+    TicketAssigneeChangeRequest,
     TicketCommentRequest,
     TicketCreateRequest,
     TicketDetail,
@@ -22,12 +24,15 @@ from app.schemas.ticket import (
     TicketVisibilityChangeRequest,
 )
 from app.services.ticket import (
+    AssigneeConflictError,
     ReplyTargetError,
     StatusChangeForbiddenError,
     StatusTransitionError,
     TicketLockedError,
     add_comment,
     allowed_statuses,
+    assign_self,
+    can_assign_self,
     can_change_visibility,
     can_create_ticket,
     can_edit_ticket,
@@ -49,6 +54,9 @@ REPLY_TARGET_INVALID_MESSAGE = "返信先の質疑応答が見つかりません
 STATUS_FORBIDDEN_MESSAGE = "ステータスを変更する権限がありません"
 STATUS_TRANSITION_MESSAGE = "今のステータスからは、そのステータスに変更できません"
 VISIBILITY_FORBIDDEN_MESSAGE = "公開設定を変更する権限がありません"
+ASSIGN_FORBIDDEN_MESSAGE = "担当者になる権限がありません"
+ASSIGN_OTHERS_FORBIDDEN_MESSAGE = "自分以外を担当者にする権限がありません"
+ASSIGN_CONFLICT_MESSAGE = "すでに担当者が決まっています"
 # チケットの ID（DB の INT）として取りうる範囲。範囲外は 422 にする
 TICKET_ID_MAX = 2**31 - 1
 # ID は数字だけ（先頭の 0・符号・空白・小数点などは受け付けない）。
@@ -121,6 +129,7 @@ def detail_for(user: User, ticket: Ticket) -> TicketDetail:
         can_edit=can_edit_ticket(user, ticket),
         allowed_statuses=allowed_statuses(user, ticket),
         can_change_visibility=can_change_visibility(user, ticket),
+        can_assign_self=can_assign_self(user, ticket),
     )
 
 
@@ -277,3 +286,35 @@ def change_ticket_visibility(
         )
     changed = change_visibility(db, current_user, ticket.id, is_public=body.is_public)
     return detail_for(current_user, changed)
+
+
+@router.patch("/{ticket_id}/assignee", response_model=TicketDetail)
+def change_ticket_assignee(
+    ticket_id: TicketId,
+    body: TicketAssigneeChangeRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TicketDetail:
+    """担当者を決める。ログインが必要で、今はサポート担当が自分を担当者にするときだけ使える。
+
+    - 見られないチケットは 404（チケットがあることを知らせない）
+    - サポート担当でないときは 403。自分以外の ID を送ったときも 403
+    - 担当者のいない「新規質問」でないとき（ほかの人が先に担当者になったなど）は 409
+    担当者を自分にし、ステータスを「担当者割り当て済み」にして、対応履歴に「担当者 XX を担当に
+    割り当てました」（対応者はシステム）と残し、詳細と同じ形で返す。
+    """
+    ticket = get_visible_ticket_or_404(db, current_user, ticket_id)
+    if current_user.role != UserRole.SUPPORT:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ASSIGN_FORBIDDEN_MESSAGE)
+    if body.assignee_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=ASSIGN_OTHERS_FORBIDDEN_MESSAGE
+        )
+    # 担当者のいない「新規質問」かは、assign_self が行をロックしてから確かめる
+    try:
+        assigned = assign_self(db, current_user, ticket.id)
+    except AssigneeConflictError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=ASSIGN_CONFLICT_MESSAGE
+        ) from None
+    return detail_for(current_user, assigned)
