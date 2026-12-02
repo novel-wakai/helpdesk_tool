@@ -1,4 +1,15 @@
-import { Badge, Box, Button, Heading, Link, Spinner, Stack, Table, Text } from '@chakra-ui/react'
+import {
+  Badge,
+  Box,
+  Button,
+  Flex,
+  Heading,
+  Link,
+  Spinner,
+  Stack,
+  Table,
+  Text,
+} from '@chakra-ui/react'
 import { useEffect, useState } from 'react'
 import { Link as RouterLink } from 'react-router'
 
@@ -26,6 +37,9 @@ type Props = {
   isRetrying: boolean
   /** 読み込みに失敗した回数。失敗のたびにエラーの表示を作り直し、読み上げソフトに読み直させる */
   errorCount: number
+  /** 「新規チケット作成」ボタンを表示するか（社員だけ。BE でも社員以外は断る） */
+  canCreate?: boolean
+  onCreate?: () => void
 }
 
 const TicketTable = ({ tickets }: { tickets: TicketListItem[] }) => (
@@ -132,11 +146,24 @@ const LoadingAnnouncer = ({ isLoading }: { isLoading: boolean }) => {
 /** チケット一覧の画面 */
 export const TicketListPage = (props: Props) => (
   <>
-    <Box bg="white" borderBottomWidth="1px" px="8" py="6">
+    <Flex
+      bg="white"
+      borderBottomWidth="1px"
+      px="8"
+      py="6"
+      align="center"
+      justify="space-between"
+      gap="4"
+    >
       <Heading as="h1" size="2xl" id={HEADING_ID}>
         チケット一覧
       </Heading>
-    </Box>
+      {props.canCreate && (
+        <Button colorPalette="teal" onClick={props.onCreate}>
+          新規チケット作成
+        </Button>
+      )}
+    </Flex>
     <Box px="8" py="6">
       <LoadingAnnouncer isLoading={props.state === 'loading'} />
       <TicketListBody {...props} />

@@ -10,7 +10,7 @@ from app.models.user import User
 
 # タイトル（要件）と詳細の長さの上限。入力の確認は、チケットを作る API で行う
 TICKET_TITLE_MAX_LENGTH = 100
-TICKET_DETAIL_MAX_LENGTH = 5000
+TICKET_DETAIL_MAX_LENGTH = 1000
 
 
 class Ticket(Base):
