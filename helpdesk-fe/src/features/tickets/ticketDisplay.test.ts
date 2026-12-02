@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { TicketStatus } from '../../api/tickets'
 import {
   formatQuestionDate,
+  formatQuestionDateTime,
   isValidTicketId,
   publicLabel,
   TICKET_STATUS_LABELS,
@@ -82,5 +83,16 @@ describe('詳細画面の URL と ID', () => {
     '9'.repeat(11),
   ])('%s は正しくない ID', (value) => {
     expect(isValidTicketId(value)).toBe(false)
+  })
+})
+
+describe('質問日と時刻の表記（詳細画面）', () => {
+  it('UTC の日時を、日本時間の日付と時刻（24 時間）にする', () => {
+    expect(formatQuestionDateTime('2026-03-02T06:05:00.123456Z')).toBe('2026/03/02 15:05')
+    expect(formatQuestionDateTime('2026-03-01T15:00:00.000000Z')).toBe('2026/03/02 00:00')
+  })
+
+  it('読めない値は「-」にする', () => {
+    expect(formatQuestionDateTime('not-a-date')).toBe('-')
   })
 })

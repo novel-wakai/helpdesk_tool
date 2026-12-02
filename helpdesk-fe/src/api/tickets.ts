@@ -41,3 +41,17 @@ export const createTicket = async (body: TicketCreateRequest): Promise<TicketLis
   const { data } = await apiClient.post<TicketListItem>('/tickets', body)
   return data
 }
+
+/** チケット詳細（一覧の項目に、詳細の本文を加えたもの） */
+export type TicketDetail = TicketListItem & {
+  detail: string
+}
+
+/**
+ * チケットを 1 件取得する。存在しないチケットと、見る権限のないチケットは、どちらも 404 になる。
+ * ticketId は、画面で形（1〜2147483647 の数字）を確かめてから渡す。
+ */
+export const fetchTicket = async (ticketId: string): Promise<TicketDetail> => {
+  const { data } = await apiClient.get<TicketDetail>(`/tickets/${encodeURIComponent(ticketId)}`)
+  return data
+}

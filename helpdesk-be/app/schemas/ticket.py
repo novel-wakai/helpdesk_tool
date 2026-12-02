@@ -44,6 +44,24 @@ class TicketListItem(BaseModel):
         )
 
 
+class TicketDetail(TicketListItem):
+    """チケット詳細の画面に表示する項目。一覧の項目に、詳細の本文を加える。
+
+    返す項目は、ここと TicketListItem に書いたものだけ（表の列を増やしても、勝手には返さない）。
+    質問者・担当者は表示名だけを返す（メールアドレスは含めない）。
+    """
+
+    detail: str
+
+    @classmethod
+    def from_ticket(cls, ticket: Ticket) -> "TicketDetail":
+        item = TicketListItem.from_ticket(ticket)
+        return cls(
+            **{name: getattr(item, name) for name in TicketListItem.model_fields},
+            detail=ticket.detail,
+        )
+
+
 class TicketListResponse(BaseModel):
     """チケット一覧。あとからページ分けや件数を足せるよう、配列をそのまま返さずに包む。"""
 

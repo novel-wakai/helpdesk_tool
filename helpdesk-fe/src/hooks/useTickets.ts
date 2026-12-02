@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { createTicket, fetchTickets } from '../api/tickets'
+import { createTicket, fetchTicket, fetchTickets } from '../api/tickets'
 import { useCurrentUser } from './useAuth'
 
 /**
@@ -36,5 +36,27 @@ export const useCreateTicket = () => {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['tickets', 'list'] })
     },
+  })
+}
+
+/**
+ * チケット詳細を保持するキー。一覧と同じく、ユーザーごとに分ける
+ * （ログアウト・ログインし直し・ユーザーが替わったときは、queryClient.ts の clearUserData で消える）
+ */
+export const ticketDetailQueryKey = (userId: number, ticketId: string) =>
+  ['tickets', 'detail', userId, ticketId] as const
+
+/**
+ * チケット詳細（ログイン中のユーザーが見てよいもの）。
+ * ticketId が undefined（URL の ID の形が正しくない）のときは、取得しない。
+ */
+export const useTicketDetail = (ticketId: string | undefined) => {
+  const { data: user } = useCurrentUser()
+  const userId = user?.id
+
+  return useQuery({
+    queryKey: ticketDetailQueryKey(userId ?? 0, ticketId ?? ''),
+    queryFn: () => fetchTicket(ticketId ?? ''),
+    enabled: userId !== undefined && ticketId !== undefined,
   })
 }

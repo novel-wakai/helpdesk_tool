@@ -1,13 +1,42 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+import re
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Response, status
+from pydantic import BeforeValidator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models.user import User
-from app.schemas.ticket import TicketCreateRequest, TicketListItem, TicketListResponse
-from app.services.ticket import can_create_ticket, create_ticket, list_visible_tickets
+from app.schemas.ticket import (
+    TicketCreateRequest,
+    TicketDetail,
+    TicketListItem,
+    TicketListResponse,
+)
+from app.services.ticket import (
+    can_create_ticket,
+    create_ticket,
+    get_visible_ticket,
+    list_visible_tickets,
+)
 
 CREATE_FORBIDDEN_MESSAGE = "チケットを登録する権限がありません"
+TICKET_NOT_FOUND_MESSAGE = "チケットが見つかりません"
+# チケットの ID（DB の INT）として取りうる範囲。範囲外は 422 にする
+TICKET_ID_MAX = 2**31 - 1
+# ID は数字だけ（先頭の 0・符号・空白・小数点などは受け付けない）。
+# 1 件のチケットを開く URL を 1 つにするため
+TICKET_ID_PATTERN = re.compile(r"[1-9][0-9]{0,9}")
+
+
+def require_digits(value: object) -> object:
+    if not isinstance(value, str) or TICKET_ID_PATTERN.fullmatch(value) is None:
+        raise ValueError("チケットの ID は数字で指定してください")
+    return value
+
+
+TicketId = Annotated[int, BeforeValidator(require_digits), Path(ge=1, le=TICKET_ID_MAX)]
 
 
 def no_store(response: Response) -> None:
@@ -57,3 +86,20 @@ def create_new_ticket(
         db, current_user, title=body.title, detail=body.detail, is_public=body.is_public
     )
     return TicketListItem.from_ticket(ticket)
+
+
+@router.get("/{ticket_id}", response_model=TicketDetail)
+def get_ticket(
+    ticket_id: TicketId,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TicketDetail:
+    """チケットを 1 件返す。ログインが必要。
+
+    見てよい範囲は一覧と同じ。存在しないチケットと、見る権限がないチケットは、
+    どちらも同じ 404 にする（他人の非公開チケットがあることを知らせない）。
+    """
+    ticket = get_visible_ticket(db, current_user, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=TICKET_NOT_FOUND_MESSAGE)
+    return TicketDetail.from_ticket(ticket)

@@ -41,6 +41,19 @@ def list_visible_tickets(db: Session, user: User) -> list[Ticket]:
     return list(db.scalars(statement))
 
 
+def get_visible_ticket(db: Session, user: User, ticket_id: int) -> Ticket | None:
+    """ユーザーが見てよいチケットを 1 件返す。存在しないときも、見る権限がないときも None。
+
+    2 つを区別しない（呼び出し側はどちらも 404 にし、チケットがあることを知らせない）。
+    """
+    statement = (
+        select(Ticket)
+        .where(Ticket.id == ticket_id, visible_ticket_condition(user))
+        .options(joinedload(Ticket.requester), joinedload(Ticket.assignee))
+    )
+    return db.scalars(statement).one_or_none()
+
+
 def can_create_ticket(user: User) -> bool:
     return user.role in ROLES_THAT_CAN_CREATE_TICKETS
 
