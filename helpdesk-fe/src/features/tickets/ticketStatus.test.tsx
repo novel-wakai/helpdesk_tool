@@ -50,6 +50,7 @@ const ticket: TicketDetail = {
   can_edit: false,
   allowed_statuses: ['in_progress', 'resolved', 'closed'],
   can_change_visibility: false,
+  can_assign_self: false,
 }
 
 const inProgress: TicketDetail = {
